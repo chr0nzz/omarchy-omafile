@@ -1833,6 +1833,8 @@ def lookup_group(name):
         raise OSError(errno.EINVAL, "unknown group " + name)
 
 PKEXEC_TIMEOUT = 120
+HELD_ITEM = "/proc/self/fd/0"
+HELD_FOLDER = HELD_ITEM + "/."
 
 
 class AuthFailure(Exception):
@@ -1849,22 +1851,20 @@ def chown_spec(uid, gid):
     return ":%d" % gid
 
 
-def ownership_at(dir_fd, name):
-    st = lstat_at(dir_fd, name)
-    if st is None:
-        raise OSError(errno.ENOENT, os.strerror(errno.ENOENT), to_str(name))
-    return int(st.st_uid), int(st.st_gid)
-
-
-def privileged_chown(path, uid, gid, recursive, from_uid, from_gid):
+def privileged_chown(item_fd, path, uid, gid, recursive):
     chown = trusted_program("chown")
-    argv = ["-h", "-c", "--from=" + chown_spec(from_uid, from_gid)] + (["-R"] if recursive else [])
-    argv += [chown_spec(uid, gid), "--", path]
-    proc = run_trusted("pkexec", [chown] + argv, timeout=PKEXEC_TIMEOUT)
+    st = os.fstat(item_fd)
+    argv = ["-c", "--from=" + chown_spec(st.st_uid, st.st_gid), chown_spec(uid, gid), "--"]
+    if stat.S_ISDIR(st.st_mode):
+        argv = ["-h"] + (["-R"] if recursive else []) + argv + [HELD_FOLDER]
+    else:
+        argv.append(HELD_ITEM)
+    proc = run_trusted("pkexec", [chown] + argv, timeout=PKEXEC_TIMEOUT, stdin_fd=item_fd)
     if proc.returncode == 126:
         raise AuthFailure("Authentication failed or was cancelled")
     if proc.returncode != 0:
-        raise OSError(errno.EPERM, udisks_message(proc.stderr, "the ownership could not be changed"))
+        message = udisks_message(proc.stderr, "the ownership could not be changed")
+        raise OSError(errno.EPERM, message.replace(HELD_FOLDER, path).replace(HELD_ITEM, path))
     return len([line for line in (proc.stdout or "").splitlines() if line.strip()])
 
 
@@ -1885,11 +1885,11 @@ def op_chown(req):
                     raise OSError(errno.EPERM, "a folder in this path can be changed by others", path)
             parent_fd, name = open_parent_safely(to_bytes(path), check=own_folders)
             try:
-                from_uid, from_gid = ownership_at(parent_fd, name)
+                item_fd = os.open(name, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent_fd)
             finally:
                 os.close(parent_fd)
             try:
-                changed = privileged_chown(path, uid, gid, bool(req.get("recursive")), from_uid, from_gid)
+                changed = privileged_chown(item_fd, path, uid, gid, bool(req.get("recursive")))
             except FileNotFoundError as e:
                 send_error(req_id, "EUNSUPPORTED", "%s is not installed" % (e.filename or "pkexec"), path)
             except AuthFailure as e:
@@ -1898,6 +1898,8 @@ def op_chown(req):
                 send_error(req_id, "ETIMEDOUT", "the authentication prompt timed out", path)
             else:
                 send_done(req_id, path=path, changed=changed)
+            finally:
+                os.close(item_fd)
             return
         changed = [0]
 
@@ -3109,7 +3111,7 @@ def kill_process_group(proc):
         pass
 
 
-def run_trusted(name, args, stdin_text=None, timeout=30, limit=MAX_CAPTURE_BYTES, extra_env=None, raw=False):
+def run_trusted(name, args, stdin_text=None, timeout=30, limit=MAX_CAPTURE_BYTES, extra_env=None, raw=False, stdin_fd=None):
     program = trusted_program(name)
     argv = [program] + list(args)
     env = trusted_env()
@@ -3117,7 +3119,7 @@ def run_trusted(name, args, stdin_text=None, timeout=30, limit=MAX_CAPTURE_BYTES
         env.update(extra_env)
     proc = subprocess.Popen(
         argv,
-        stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
+        stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL if stdin_fd is None else stdin_fd,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         env=env,

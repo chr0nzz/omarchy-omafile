@@ -3,6 +3,7 @@ import importlib.machinery
 import json
 import os
 import queue
+import shlex
 import shutil
 import stat
 import struct
@@ -403,12 +404,86 @@ raise SystemExit(%(code)d)
 """
 
 
+SWAPPING_PKEXEC = """#!/bin/sh
+set -e
+cd %(root)s
+mv mine checked
+ln -s victim mine
+for last; do :; done
+stat -L -c "%%d %%i" -- "$last" > swap-item
+printf "%%s\\n" "$@" > swap-argv
+exec "$@"
+"""
+
+
+def spare_group():
+    others = [g for g in os.getgroups() if g != os.getegid()]
+    return others[0] if others else None
+
+
 class PrivilegedOwnershipTests(HelperTestCase):
+    def swap(self):
+        for top in ("mine", "victim"):
+            os.makedirs(self.path(top, "dir", "in"))
+            for name in ("f.txt", "dir/one", "dir/in/two"):
+                with open(self.path(top, name), "w") as f:
+                    f.write("x")
+            os.symlink(self.path("outside"), self.path(top, "link"))
+            os.symlink(self.path("outside"), self.path(top, "dir", "inlink"))
+        with open(self.path("outside"), "w") as f:
+            f.write("x")
+        script = self.path("swapping-pkexec")
+        with open(script, "w") as f:
+            f.write(SWAPPING_PKEXEC % {"root": shlex.quote(self.root)})
+        os.chmod(script, 0o755)
+        self.helper.close()
+        self.helper = Helper(overrides={"programs": {"pkexec": script}})
+
+    def chown_during_a_swap(self, name, recursive=False):
+        self.swap()
+        before = os.lstat(self.path("mine", name))
+        group = spare_group()
+        gid = os.getegid() if group is None else group
+        msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": self.path("mine", name),
+                                 "group": str(gid), "privileged": True, "recursive": recursive})
+        self.assertEqual(self.terminal(msgs)["t"], "done")
+        with open(self.path("swap-item")) as f:
+            self.assertEqual(f.read().split(), [str(before.st_dev), str(before.st_ino)],
+                             "the elevated command reaches the item that was checked")
+        with open(self.path("swap-argv")) as f:
+            self.assertNotIn(self.root, f.read(), "no path is looked up again")
+        for top, _, names in os.walk(self.path("victim")):
+            for path in [top] + [os.path.join(top, n) for n in names]:
+                self.assertEqual(os.lstat(path).st_gid, os.getegid(), "the swapped in item is left alone")
+        self.assertEqual(os.stat(self.path("outside")).st_gid, os.getegid(), "links are not followed")
+        return gid
+
+    def checked_gids(self, *names):
+        return [os.lstat(self.path("checked", name)).st_gid for name in names]
+
+    def test_a_folder_swapped_during_the_prompt_does_not_redirect_a_file(self):
+        gid = self.chown_during_a_swap("f.txt")
+        self.assertEqual(self.checked_gids("f.txt"), [gid])
+
+    def test_a_folder_swapped_during_the_prompt_does_not_redirect_a_link(self):
+        gid = self.chown_during_a_swap("link")
+        self.assertEqual(self.checked_gids("link"), [gid])
+
+    def test_a_folder_swapped_during_the_prompt_does_not_redirect_a_folder(self):
+        gid = self.chown_during_a_swap("dir")
+        self.assertEqual(self.checked_gids("dir", "dir/one"), [gid, os.getegid()])
+
+    def test_a_folder_swapped_during_the_prompt_does_not_redirect_a_recursive_change(self):
+        gid = self.chown_during_a_swap("dir", recursive=True)
+        self.assertEqual(self.checked_gids("dir", "dir/one", "dir/in", "dir/in/two", "dir/inlink"), [gid] * 5)
+
     def fake(self, code=0, lines=1, stderr=""):
         self.log = self.path("pkexec-argv")
         script = self.path("fake-pkexec")
-        with open(script, "w") as f:
+        with open(script + ".py", "w") as f:
             f.write(FAKE_PKEXEC % {"log": self.log, "stderr": json.dumps(stderr), "lines": lines, "code": code})
+        with open(script, "w") as f:
+            f.write("#!/bin/sh\nexec python3 %s.py \"$@\" < /dev/null\n" % shlex.quote(script))
         os.chmod(script, 0o755)
         self.helper.close()
         self.helper = Helper(overrides={"programs": {"pkexec": script, "chown": script}})
@@ -439,20 +514,21 @@ class PrivilegedOwnershipTests(HelperTestCase):
         done = self.terminal(msgs)
         self.assertEqual(done["t"], "done")
         self.assertEqual(done["changed"], 2, "the tool reports how many paths changed")
-        self.assertEqual(self.argv(), [self.path("fake-pkexec"), "-h", "-c",
+        self.assertEqual(self.argv(), [self.path("fake-pkexec"), "-c",
                                        "--from=%d:%d" % (os.geteuid(), os.getegid()),
-                                       "%d:%d" % (uid, gid), "--", target])
+                                       "%d:%d" % (uid, gid), "--", "/proc/self/fd/0"])
 
     def test_privileged_chown_of_a_group_alone_names_only_the_group(self):
-        target = self.file("mine.txt")
+        target = self.path("folder")
+        os.mkdir(target)
         self.fake()
         gid = grp.getgrgid(os.getegid()).gr_gid
         msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": target,
                                  "group": str(gid), "privileged": True, "recursive": True})
         self.assertEqual(self.terminal(msgs)["t"], "done")
-        self.assertEqual(self.argv(), [self.path("fake-pkexec"), "-h", "-c",
-                                       "--from=%d:%d" % (os.geteuid(), os.getegid()), "-R",
-                                       ":%d" % gid, "--", target])
+        self.assertEqual(self.argv(), [self.path("fake-pkexec"), "-h", "-R", "-c",
+                                       "--from=%d:%d" % (os.geteuid(), os.getegid()),
+                                       ":%d" % gid, "--", "/proc/self/fd/0/."])
 
     def test_a_cancelled_authentication_is_reported_as_such(self):
         target = self.file("mine.txt")
@@ -472,6 +548,21 @@ class PrivilegedOwnershipTests(HelperTestCase):
         self.assertEqual(err["code"], "EPERM")
         self.assertEqual(err["message"], "chown: invalid user: 'nobody'")
 
+    def test_a_chown_failure_names_the_item_rather_than_the_handle(self):
+        target = self.file("mine.txt")
+        self.fake(code=1, stderr="chown: changing ownership of '/proc/self/fd/0': Read-only file system\n", lines=0)
+        msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": target,
+                                 "owner": "1000", "privileged": True})
+        self.assertEqual(self.terminal(msgs)["message"],
+                         "chown: changing ownership of '%s': Read-only file system" % target)
+        folder = self.path("folder")
+        os.mkdir(folder)
+        self.fake(code=1, stderr="chown: changing ownership of '/proc/self/fd/0/./a': Read-only file system\n", lines=0)
+        msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": folder,
+                                 "owner": "1000", "privileged": True, "recursive": True})
+        self.assertEqual(self.terminal(msgs)["message"],
+                         "chown: changing ownership of '%s/a': Read-only file system" % folder)
+
     def test_an_unknown_owner_is_refused_before_any_prompt(self):
         target = self.file("mine.txt")
         self.fake()
@@ -487,7 +578,7 @@ class PrivilegedOwnershipTests(HelperTestCase):
                                  "owner": str(os.geteuid()), "privileged": True})
         self.assertEqual(self.terminal(msgs)["t"], "done")
         self.assertIn("--from=%d:%d" % (os.geteuid(), os.getegid()), self.argv(),
-                      "the current owner comes from the folder handle")
+                      "the current owner comes from the item's own handle")
 
     def test_a_missing_path_still_reports_enoent(self):
         msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": self.path("gone.txt"),
