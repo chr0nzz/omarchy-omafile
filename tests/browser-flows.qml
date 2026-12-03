@@ -1244,6 +1244,38 @@ ShellRoot {
         return browser.contextActions(entry).map(function (a) { return a.label })
       }
 
+      function test_5a_recentControls() {
+        var previous = pane().path
+        var place = { key: "recent", path: "recent:", section: "places", orderId: "recent", orderIndex: 1 }
+        var menu = browser.placeMenuActions(place).map(item => item.key)
+        var pos = menu.indexOf("place:clearrecent")
+        verify(pos > menu.indexOf("place:tab") && pos < menu.indexOf("place:moveup"))
+        verify(menu[pos - 1].startsWith("sep-") && menu[pos + 1].startsWith("sep-"))
+        mock.recentItems = [["same", "f", 1, 1, 0, null, "/a/same"], ["same", "f", 1, 1, 0, null, "/b/same"],
+                            ["dir", "d", 0, 1, 0, null, "/a/dir"]]
+        pane().navigate("recent:")
+        tryCompare(pane(), "total", 3)
+        var bar = findChild(browser, "trashBarA")
+        var remove = findChild(bar, "removeRecentButton"), clear = findChild(bar, "clearRecentButton")
+        verify(remove.visible && !remove.enabled && clear.visible)
+        pane().setCursor(0, false, false)
+        compare(pane().selectedPaths().length, 1)
+        pane().setCursor(2, false, true)
+        compare(pane().selectedPaths().length, 2)
+        mouseClick(remove)
+        tryCompare(pane(), "total", 1)
+        compare(mock.called("forgetRecent").args[0].length, 2)
+        mouseClick(clear)
+        compare(browser.confirmAction, "clearrecent")
+        keyClick(Qt.Key_Escape)
+        compare(mock.recentItems.length, 1)
+        browser.runPlaceAction("clearrecent", place)
+        keyClick(Qt.Key_Return)
+        tryCompare(pane(), "total", 0)
+        pane().navigate(previous)
+        waitRows()
+      }
+
       function test_5a_trashView() {
         waitRows()
         pane().setSortOrder("name", false)
