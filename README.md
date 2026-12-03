@@ -115,6 +115,12 @@ Right click an archive and choose **Extract here** to extract it next to itself.
 
 To make an archive, select files or folders, right click and choose **Compress…**. Name it and pick a format: `.zip` opens anywhere, `.tar.xz` and `.tar.gz` suit Linux and macOS, and `.7z` is the smallest but needs 7-Zip on Windows. The archive is made next to the items, shows in the Transfers panel with a cancel button, and is selected when it is done. An existing file with the same name is never replaced: the new archive gets a number.
 
+For more control, install the Arch `7zip` package and enable **7-Zip archive tools** in Settings under Browsing. Right click a selection for **7z-ex** (extract), **7z-co** (compress) or **7z-vi** (view). View browses member names and metadata without extracting anything. Use **ripgrep** to find names below the current folder, Ctrl or Shift to select members, and **Copy out** or **Move out** to send them to a folder. Paste asks before adding clipboard files. Protected and multipart archives are read-only. Leave compression options at Default to use 7-Zip's own settings.
+
+**Extract here** and **Compress…** keep their standard behavior. The separate **7z-ex** action asks for the destination, password and CPU threads before it starts. Zero lets 7-Zip choose. For a recoverable warning, choose **Continue**, **Continue for all** (this job), or **Cancel**. Unreadable files are skipped.
+
+Extracting a whole `.tar.gz` opens both layers. In the viewer, **Copy out** keeps the selected TAR or ZIP member intact; **Open inside** or double-click browses it. The up arrow returns to the wrapper. **Move out** updates writable layers back to the original archive after delivery. Scratch files stay beside the archive or extraction destination.
+
 Right click a picture or video, or several, and choose **Transcode…** to make a copy for sharing, with the same presets as Omarchy's `omarchy transcode`. Pictures become JPG, PNG, WebP, AVIF or JPEG XL at high (3160 px wide), medium (2160 px), low (1080 px) or their original size, turned the right way up and without their metadata, such as where a photo was taken. Videos become MP4 or GIF at 4K, 1080p, 720p or their original size, also without metadata. Original size keeps every pixel, except that a video's width and height are rounded down to even numbers, which MP4 needs. The copy is made next to each file as `name-size.format`, shows in the Transfers panel with a cancel button, and is selected when it is done. An existing file is never replaced: the copy gets a number. Unlike `omarchy transcode`, it does not replace your clipboard. WebP and AVIF are much smaller than JPG at the same quality and keep transparency, which JPG cannot; AVIF is the smallest but slower to make. JPEG XL is as small, is the best choice for keeping your own pictures, and is still not opened by every app or browser, so WebP is safer for sending. For a JPG, JPEG XL also offers **Lossless repack**: the picture is packed about 20 percent smaller with every pixel and its metadata kept, and `djxl` turns it back into a byte for byte copy of the original JPG. Lossless repack needs `cjxl` from libjxl, which Omarchy installs. Transcoding needs ImageMagick for pictures and `ffmpeg` for videos, which Omarchy installs.
 
 ### Editing text
@@ -433,6 +439,7 @@ Configure these keys through the Omarchy bar widget settings:
 | `rememberFolderViews` | Open each folder in the view last picked there, and other folders in `defaultView` |
 | `editorAutoSave` | The text editor saves a second after you stop typing and when it closes. Off by default |
 | `extractOnOpen` | Double click and Enter extract archives instead of opening them. Off by default |
+| `sevenZipEnabled` | Show the optional 7-Zip archive tools. Off by default |
 | `terminal` | Terminal command to open in the current directory |
 | `editorChoice` | Open in editor: empty to ask the first time, `omarchy` for Omarchy's default, `omafile` for Omafile's own editor, `own` for `editor` |
 | `editor` | Editor command, used when `editorChoice` is `own` |

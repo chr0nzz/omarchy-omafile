@@ -762,43 +762,49 @@ def ask_conflict(req_id, cancel_event, source_str, dest_str, dest_bytes, job_sta
         dmtime = int(dlst.st_mtime)
     except OSError:
         dkind, dsize, dmtime = "f", 0, 0
-    ev = threading.Event()
-    with CONFLICT_LOCK:
-        if req_id in PENDING_CONFLICTS:
-            return "cancel"
-        CONFLICT_SEQ[0] += 1
-        seq = CONFLICT_SEQ[0]
-        PENDING_CONFLICTS[req_id] = {"event": ev, "action": None, "applyAll": False, "seq": seq}
-    emit({"id": req_id, "t": "conflict", "source": source_str, "dest": dest_str,
-          "destKind": dkind, "destSize": dsize, "destMtime": dmtime, "seq": seq, "folders": folders})
-    while True:
-        if cancel_event.is_set():
-            with CONFLICT_LOCK:
-                PENDING_CONFLICTS.pop(req_id, None)
-            return "cancel"
-        if ev.wait(timeout=0.1):
-            break
-    with CONFLICT_LOCK:
-        info = PENDING_CONFLICTS.pop(req_id, None)
+    info = wait_resolution(req_id, cancel_event, dict(t="conflict", source=source_str, dest=dest_str,
+                                                   destKind=dkind, destSize=dsize, destMtime=dmtime, folders=folders))
     action = info["action"] if info else "cancel"
     if not folders and info and info.get("applyAll") and action in ("overwrite", "skip", "rename"):
         job_state["applyAll"] = action
     return action
 
+def wait_resolution(req_id, cancel_event, payload):
+    ev = threading.Event()
+    with CONFLICT_LOCK:
+        if req_id in PENDING_CONFLICTS:
+            return None
+        CONFLICT_SEQ[0] += 1
+        seq = CONFLICT_SEQ[0]
+        PENDING_CONFLICTS[req_id] = {"event": ev, "action": None, "applyAll": False, "seq": seq, "warning": payload["t"] == "archiveWarning"}
+    emit(dict(payload, id=req_id, seq=seq))
+    while True:
+        if cancel_event.is_set():
+            with CONFLICT_LOCK:
+                PENDING_CONFLICTS.pop(req_id, None)
+            return None
+        if ev.wait(timeout=0.1):
+            break
+    with CONFLICT_LOCK:
+        info = PENDING_CONFLICTS.pop(req_id, None)
+    return info
+
+
 def op_resolve(req):
     req_id = req["id"]
     action = req.get("action")
     apply_all = bool(req.get("applyAll", False))
-    if action not in ("overwrite", "skip", "rename", "cancel", "merge"):
-        action = "cancel"
     with CONFLICT_LOCK:
         info = PENDING_CONFLICTS.get(req_id)
         if info and req.get("seq") == info["seq"] and info["action"] is None:
+            allowed = ("continue", "continueAll") if info.get("warning") else ("overwrite", "skip", "rename", "merge")
+            if action not in allowed:
+                action = "cancel"
             info["action"] = action
             info["applyAll"] = apply_all
             info["event"].set()
 
-def op_copy_move(req, cancel_event, is_move):
+def op_copy_move(req, cancel_event, is_move, complete=None):
     req_id = req["id"]
     sources = req.get("sources") or []
     dest = req.get("dest")
@@ -1128,7 +1134,7 @@ def op_copy_move(req, cancel_event, is_move):
     finally:
         os.close(dest_fd)
     emit_progress("", force=True)
-    send_done(req_id, copied=copied, skipped=skipped, errors=errors, created=created)
+    (complete or send_done)(req_id, copied=copied, skipped=skipped, errors=errors, created=created)
 
 def xdg_data_home_bytes():
     v = os.environ.get("XDG_DATA_HOME")
@@ -5260,7 +5266,98 @@ def op_duplicates(req, cancel_event):
     send_done(req_id, groups=groups[:DUP_GROUP_LIMIT], scanned=scanned, truncated=truncated)
 
 
+ARCHIVE_LOCK = threading.Lock()
+ACTIVE_ARCHIVES = set()
+
+
+def sevenzip_program():
+    path = os.path.realpath("/usr/bin/7z")
+    st = os.lstat(path)
+    if (not stat.S_ISREG(st.st_mode) or not trusted_node(st) or not os.access(path, os.X_OK)
+            or not trusted_directory_chain(os.path.dirname(path))):
+        raise OSError("No trusted 7-Zip executable found")
+    return path
+
+
+def op_sevenzip(req, event):
+    import sevenzip
+    req_id = req["id"]
+    allow_remaining = False
+    def confirm(message):
+        nonlocal allow_remaining
+        if allow_remaining:
+            return True
+        reply = wait_resolution(req_id, event, dict(t="archiveWarning", message=message))
+        choice = reply["action"] if reply else "cancel"
+        allow_remaining = choice == "continueAll"
+        return allow_remaining or choice == "continue"
+    if req.get("action") == "closeInside":
+        sevenzip.process(None, req, event, None, None)
+        send_done(req_id)
+        return
+    action = req.get("action")
+    if action == "release":
+        sevenzip.release(req.get("path"))
+        send_done(req_id)
+        return
+    if action == "probe":
+        pkg = subprocess.run([trusted_program("pacman"), "-Q", "7zip"], env=trusted_env(),
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+        if pkg.returncode:
+            send_error(req_id, "ENOENT", "Install the 7zip package to use archive tools")
+            return
+    state = {}
+    def conflict(source, dest, both_dirs, over_folder):
+        return resolve_conflict(req_id, event, source, dest, b"", "ask", state, both_dirs, over_folder)
+
+    class DeliveryReported(Exception):
+        pass
+
+    def deliver(paths, dest):
+        if req.get("extractHere") is True and req.get("action") == "extract" and req.get("members") is None and not req.get("folder"):
+            source = paths[0] if len(paths) == 1 else paths[0].parent
+            want = source.name if len(paths) == 1 else archive_stem(os.path.basename(req["path"]))
+            src_fd, name = open_parent_safely(to_bytes(source))
+            try:
+                dst_fd = open_dir_safely(to_bytes(dest))
+                try:
+                    sevenzip.checked(event)
+                    final = place_unique(name, src_fd, to_bytes(want if want not in ("", ".", "..") else "Archive"), dst_fd)
+                    return {"path": to_str(os.path.join(to_bytes(dest), final))}
+                finally:
+                    os.close(dst_fd)
+            finally:
+                os.close(src_fd)
+        result = []
+        op_copy_move({"id": req_id, "sources": list(map(str, paths)), "dest": str(dest)}, event, True,
+                     lambda _, **fields: result.append(fields))
+        if not result:
+            raise DeliveryReported()
+        return result[0]
+
+    key = os.path.realpath(req.get("path") or ".") if action in ("create", "move", "add") else None
+    if key:
+        with ARCHIVE_LOCK:
+            if key in ACTIVE_ARCHIVES:
+                send_error(req_id, "EBUSY", "Another change to this archive is in progress")
+                return
+            ACTIVE_ARCHIVES.add(key)
+    try:
+        result = sevenzip.process(sevenzip_program(), req, event, conflict, deliver, confirm)
+        sevenzip.checked(event)
+        send_done(req_id, **result)
+    except DeliveryReported:
+        pass
+    except (ValueError, OSError) as e:
+        send_error(req_id, "ECANCELED" if event.is_set() else "E7ZIP", str(e))
+    finally:
+        if key:
+            with ARCHIVE_LOCK:
+                ACTIVE_ARCHIVES.discard(key)
+
+
 CANCELLABLE_OPS = {
+    "sevenzip": op_sevenzip,
     "list": op_list,
     "search": op_search,
     "du": op_du,
@@ -5393,6 +5490,8 @@ def handle_line(raw):
         send_error(req["id"], "EAGAIN", "the helper is too busy, try again")
 
 def main():
+    cache = os.environ.get("XDG_CACHE_HOME", "")
+    sys.pycache_prefix = os.path.join(cache if os.path.isabs(cache) else os.path.join(HOME, ".cache"), "omafile", "pycache")
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="strict")
     except AttributeError:

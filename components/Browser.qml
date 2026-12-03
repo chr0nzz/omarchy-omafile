@@ -51,6 +51,7 @@ Item {
   property var menuEntry: null
   property string menuKind: ""
   property string statusText: ""
+  ArchiveTools { id: archiveTools; browser: root }
   property bool transfersOpen: false
   property bool transfersMinimized: false
   property bool transfersAutoOpened: false
@@ -1493,6 +1494,8 @@ Item {
       items.push({ key: "rename", label: "Rename", glyph: Icons.actionGlyph("rename"), hint: "F2" })
       if (archiveTargets(entry).length > 0)
         items.push({ key: "extract", label: "Extract here", glyph: Icons.actionGlyph("extract") })
+      if (archiveTools.available && !picking && compressTargets(entry).length)
+        items.push({ key: "sevenzip", kind: "sevenzip", label: "7-Zip" })
       if (compressTargets(entry).length > 0)
         items.push({ key: "compress", label: "Compress\u2026", glyph: Icons.actionGlyph("extract") })
       if (transcodeTargets(entry).length > 0)
@@ -1775,6 +1778,7 @@ Item {
     })
   }
   function runAction(key) {
+    if (key === "sevenzip") { archiveTools.launch(archiveTools.cursor); return }
     if (key.indexOf("drop:") === 0) {
       var drop = pendingDrop
       var action = key.substring(5)
@@ -2389,6 +2393,7 @@ Item {
     if (menuCursor < 0 || menuCursor >= menuActions.length) return
     var item = menuActions[menuCursor]
     if (!item || item.label === "" || item.disabled) return
+    if (item.kind === "sevenzip") { archiveTools.launch(archiveTools.cursor); return }
     if (item.kind === "zoom") {
       runAction(item.key)
       return
@@ -2508,6 +2513,11 @@ Item {
   }
 
   function handleMenuKey(event) {
+    if (menuCursor >= 0 && menuActions[menuCursor] && menuActions[menuCursor].kind === "sevenzip"
+        && (event.key === Qt.Key_Left || event.key === Qt.Key_Right)) {
+      archiveTools.step(event.key === Qt.Key_Left ? -1 : 1)
+      return true
+    }
     if (event.key === Qt.Key_Escape) { closeMenu(); return true }
     if (event.key === Qt.Key_Down) { moveMenuCursor(1); return true }
     if (event.key === Qt.Key_Up) { moveMenuCursor(-1); return true }
@@ -3311,6 +3321,7 @@ Item {
             required property int index
             readonly property bool isHeader: modelData.kind === "header"
             readonly property bool isZoom: modelData.kind === "zoom"
+            readonly property bool isArchive: modelData.kind === "sevenzip"
             readonly property bool highlighted: !modelData.disabled && !isHeader
               && (root.menuCursor === index || (itemHover.hovered && !isZoom))
             width: menuColumn.width
@@ -3340,7 +3351,7 @@ Item {
 
             Rectangle {
               anchors.fill: parent
-              visible: modelData.label !== "" && !menuRow.isHeader
+              visible: modelData.label !== "" && !menuRow.isHeader && !menuRow.isArchive
               radius: Style.cornerRadius
               color: menuRow.highlighted ? Color.menu.selectedBackground : "transparent"
 
@@ -3435,6 +3446,26 @@ Item {
                       onClicked: root.runZoom(modelData.action)
                     }
                   }
+                }
+              }
+            }
+            Row {
+              anchors.centerIn: parent
+              spacing: Style.space(4)
+              Repeater {
+                model: menuRow.isArchive ? ["7z-ex", "7z-co", "7z-vi"] : []
+                Button {
+                  required property int index
+                  required property string modelData
+                  objectName: "archive-" + archiveTools.actions[index]
+                  text: modelData
+                  tooltipText: ["Extract archive", "Compress selection", "View archive"][index]
+                  fontSize: Style.font.caption
+                  verticalPadding: Style.space(1)
+                  horizontalPadding: Style.space(6)
+                  enabled: archiveTools.allowed(index)
+                  bordered: menuRow.index === root.menuCursor && index === archiveTools.cursor
+                  onClicked: archiveTools.launch(index)
                 }
               }
             }
@@ -5071,7 +5102,9 @@ Item {
       { key: "editorAutoSave", label: "Save edited text automatically", fallback: false,
         description: "The text editor saves a second after you stop typing and when it closes. Apps that reload their config on save, like Hyprland, then apply each change as you type" },
       { key: "extractOnOpen", label: "Extract archives when opened", fallback: false,
-        description: "Double click or Enter extracts zip, tar, 7z and rar files next to themselves instead of opening them in your default app" }
+        description: "Double click or Enter extracts zip, tar, 7z and rar files next to themselves instead of opening them in your default app" },
+      { key: "sevenZipEnabled", label: "7-Zip archive tools", fallback: false,
+        description: archiveTools.error || "Browse, extract and create archives with the installed 7zip package" }
     ]
   }
 
