@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import threading
 from contextlib import contextmanager
-from datetime import datetime
+from tarfile import TarInfo, HeaderError
 from pathlib import Path
 
 
@@ -63,13 +63,13 @@ def copy_snapshot(name, parent_fd, expected, target, event):
     os.utime(target, ns=(expected.st_atime_ns, expected.st_mtime_ns))
 
 
-def run(exe, args, event, cwd=None, output=None, limit=32 << 20, header_only=False, password=""):
+def run(exe, args, event, cwd=None, consume=None, limit=32 << 20, header_only=False, password=""):
     checked(event)
     secret = password.encode("utf-8")
     if len(secret) > 1024 or any(c in secret for c in (0, 10, 13)):
         raise ArchiveError("Invalid archive password")
     with subprocess.Popen([exe, *args], cwd=cwd, stdin=subprocess.PIPE if secret else subprocess.DEVNULL,
-                          stdout=subprocess.PIPE,
+                          stdout=subprocess.DEVNULL if args[0] == "x" else subprocess.PIPE,
                           stderr=subprocess.PIPE, env={k: v for k,v in dict(PATH=os.defpath, LC_ALL="C.UTF-8",
                           SYSTEMROOT=os.environ.get("SYSTEMROOT"), TZ=os.environ.get("TZ")).items() if v}) as proc:
         out, err, overflow, identified = bytearray(), bytearray(), threading.Event(), threading.Event()
@@ -78,27 +78,31 @@ def run(exe, args, event, cwd=None, output=None, limit=32 << 20, header_only=Fal
         def drain(pipe, buf, cap, stdout=False):
             try:
                 with pipe:
+                    if stdout and consume is not None:
+                        consume(pipe)
+                        return
                     count = 0
                     while chunk := pipe.read1(65536):
                         count += len(chunk)
+                        if not stdout:
+                            buf.extend(chunk[:max(0, cap - len(buf))])
+                            continue
                         if count > cap:
                             overflow.set()
                             proc.kill()
                             return
-                        if stdout and output is not None:
-                            output.write(chunk)
-                        else:
-                            buf.extend(chunk)
+                        buf.extend(chunk)
                         if stdout and header_only and (re.search(rb"\r?\n----------\r?\n", buf) or b"Enter password (will not be echoed):" in buf):
                             identified.set()
                             proc.kill()
                             return
-            except OSError as e:
+            except Exception as e:
                 failures.append(e)
                 proc.kill()
 
         threads = [threading.Thread(target=drain, args=(proc.stderr, err, 65536))]
-        threads.append(threading.Thread(target=drain, args=(proc.stdout, out, limit, True)))
+        if proc.stdout is not None:
+            threads.append(threading.Thread(target=drain, args=(proc.stdout, out, limit, True)))
         for thread in threads:
             thread.start()
         try:
@@ -118,14 +122,14 @@ def run(exe, args, event, cwd=None, output=None, limit=32 << 20, header_only=Fal
                 proc.kill()
             for thread in threads:
                 thread.join()
-        if failures:
-            raise failures[0]
         if overflow.is_set():
             raise ArchiveError("7-Zip output exceeds the listing limit")
         if identified.is_set():
             return "archive"
-        if proc.returncode:
+        if proc.returncode and (err or not failures):
             raise ArchiveError(err.decode("utf-8", "replace").strip() or "7-Zip exited with code %d" % proc.returncode)
+        if failures:
+            raise failures[0]
         return out.decode("utf-8") if out else ""
 
 
@@ -149,26 +153,48 @@ def formats(exe, event):
     return dict(extensions=sorted(readable), formats=writable)
 
 
-def listing(exe, path, event, password=""):
+STREAM_TYPES = {"gzip", "bzip2", "xz", "zstd", "lzma", "lzip"}
+TAR_ALIASES = {".tgz", ".tbz", ".tbz2", ".txz", ".tzst", ".tlz"}
+
+
+def listing(exe, path, event, password="", large=False):
     before = stamp(path)
-    text = run(exe, ["l", "-slt", "-sccUTF-8", "--", str(path)], event, password=password).replace("\r\n", "\n")
-    header, sep, body = text.partition("\n----------\n")
-    kind = re.search(r"^Type = (.+)$", header, re.M)
-    if not sep or not kind:
-        raise ArchiveError("7-Zip did not return an archive directory")
-    body = re.sub(r"\n\n\nWarnings: \d+\s*$", "", body)
     rows = {}
-    for block in body.strip("\n").split("\n\n"):
-        if not block:
-            continue
+    header = []
+
+    def read(pipe):
         rec = {}
-        for line in block.split("\n"):
-            key, eq, val = line.partition(" = ")
-            if not eq or key in rec:
-                raise ArchiveError("Ambiguous multiline archive metadata")
-            rec[key] = val
-        if "Path" not in rec or len(rows) >= 100000:
-            raise ArchiveError("Invalid or oversized archive directory")
+        body = False
+        while raw := pipe.readline(1 << 20):
+            if not raw.endswith(b"\n") and len(raw) == 1 << 20:
+                raise ArchiveError("Archive metadata line is too long")
+            line = raw.decode("utf-8").rstrip("\r\n")
+            if not body:
+                if line == "----------":
+                    body = True
+                elif line.startswith(("Type = ", "Volumes = ", "Multi-Volume = ")) or "Enter password (will not be echoed):" in line:
+                    header.append(line)
+            elif not line:
+                if rec:
+                    record(rec)
+                    rec = {}
+            elif not re.fullmatch(r"Warnings: \d+", line):
+                key, eq, val = line.partition(" = ")
+                if not eq or key in rec:
+                    raise ArchiveError("Ambiguous multiline archive metadata")
+                rec[key] = val
+        if rec:
+            record(rec)
+        if not body:
+            raise ArchiveError("7-Zip did not return an archive directory")
+
+    def record(rec):
+        if not rec.get("Path") and not rows and any(line.startswith("Type = ") and line[7:].lower() in STREAM_TYPES for line in header):
+            rec["Path"] = (path.stem if path.suffix else path.name + "~") + (".tar" if path.suffix.lower() in TAR_ALIASES else "")
+        if not large and len(rows) >= 100000:
+            raise ArchiveError("Too many archive members to browse or edit")
+        if "Path" not in rec:
+            raise ArchiveError("Invalid archive directory")
         attrs = rec.get("Attributes", "")
         directory = rec.get("Folder") == "+" or attrs.startswith("D") or bool(re.search(r"(?:^| )d[rwx-]{9}", attrs))
         stored = rec["Path"].replace(os.sep, "/")
@@ -176,26 +202,33 @@ def listing(exe, path, event, password=""):
         while name.startswith("./"):
             name = name[2:]
         if directory and name in ("", "."):
-            continue
+            return
         member(name)
         if name in rows:
             raise ArchiveError("Archive contains duplicate member names")
-        unix_mode = re.search(r"(?:^| )[-0dlbcps]([rwxStTs-]{9})(?:$| )", attrs + " " + rec.get("Mode",""))
         special = any(rec.get(k, "") not in ("", "-") for k in ("Symbolic Link", "Hard Link", "Alternate Stream", "Anti", "Device Major", "Device Minor")) or bool(re.search(r"(?:^| )[lbcps][rwxStTs-]{9}", attrs + " " + rec.get("Mode","")))
-        rows[name] = dict(path=name, folder=directory, special=special, size=int(rec.get("Size") or 0),
-                          packed=rec.get("Packed Size", ""), modified=rec.get("Modified", ""),
-                          method=rec.get("Method", ""), crc=rec.get("CRC", ""), encrypted=rec.get("Encrypted") == "+")
+        rows[name] = dict(folder=directory, special=special, encrypted=rec.get("Encrypted") == "+")
+        if not large:
+            rows[name].update(path=name, size=int(rec["Size"]) if rec.get("Size") else None,
+                              packed=rec.get("Packed Size", ""), modified=rec.get("Modified", ""),
+                              method=rec.get("Method", ""), crc=rec.get("CRC", ""))
+            unix_mode = re.search(r"(?:^| )[-0dlbcps]([rwxStTs-]{9})(?:$| )", attrs + " " + rec.get("Mode",""))
+            if unix_mode:
+                rows[name]["permissions"] = sum(1 << (8-i) for i,c in enumerate(unix_mode[1]) if c not in "-ST")
         if name != stored:
             rows[name]["stored"] = stored
-        if unix_mode:
-            rows[name]["permissions"] = sum(1 << (8-i) for i,c in enumerate(unix_mode[1]) if c not in "-ST")
+    run(exe, ["l", "-slt", "-sccUTF-8", "--", str(path)], event, password=password, consume=read)
+    header = "\n".join(header)
+    kind = re.search(r"^Type = (.+)$", header, re.M)
+    if not kind:
+        raise ArchiveError("7-Zip did not return an archive type")
     for name in tuple(rows):
         parts = name.split("/")
         for i in range(1, len(parts)):
             parent = "/".join(parts[:i])
             row = rows.setdefault(parent, dict(path=parent, folder=True, implicit=True))
-            if len(rows) > 100000:
-                raise ArchiveError("Too many archive members")
+            if not large and len(rows) > 100000:
+                raise ArchiveError("Too many archive members to browse or edit")
             if not row["folder"] or row.get("special"):
                 raise ArchiveError("Conflicting directory entries in archive")
     if stamp(path) != before:
@@ -272,15 +305,65 @@ def still_present(path):
         return False
 
 
-def restore_metadata(target, rec):
-    if "permissions" in rec:
-        target.chmod(rec["permissions"])
-    if rec.get("modified"):
-        try:
-            when = datetime.fromisoformat(rec["modified"]).timestamp()
-        except (ValueError, OverflowError, OSError):
-            return
-        os.utime(target, (when, when))
+def thread_switch(value):
+    if value in (None, "", 0, "0"):
+        return "-mmt=on"
+    if not str(value).isascii() or not str(value).isdecimal() or not 1 <= int(value) <= 256:
+        raise ArchiveError("Invalid extraction thread count")
+    return "-mmt=" + str(int(value))
+
+
+def unpack(exe, source, rows, names, root, event, threads, password):
+    root.mkdir()
+    if not names:
+        return
+    subset = len(names) != len(rows)
+    expected = set(names)
+    for name in names:
+        if rows[name].get("special"):
+            raise ArchiveError("Cannot extract a link or special file: " + name)
+        if subset:
+            expected.update(parents(name))
+    args = ["x", "-y", "-bb0", "-bso0", "-bsp0", "-spd", "-ssc", "-scsUTF-8", threads, "-o" + str(root), str(source)]
+    if subset:
+        selectors = root.parent / "members.txt"
+        with selectors.open("x", encoding="utf-8", newline="\n") as f:
+            for name in names:
+                if not rows[name].get("implicit"):
+                    f.write(rows[name].get("stored", name) + "\n")
+        args.append("@" + str(selectors))
+    run(exe, args, event, password=password)
+    def inspect(folder, prefix):
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                checked(event)
+                name = prefix + entry.name
+                info = os.lstat(entry.path) if os.name == "nt" else entry.stat(follow_symlinks=False)
+                directory = stat.S_ISDIR(info.st_mode)
+                if (name not in expected or directory != rows[name]["folder"]
+                        or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                        or not directory and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1)):
+                    raise ArchiveError("Unexpected extracted member: " + name)
+                expected.remove(name)
+                if info.st_mode & 0o7000:
+                    os.chmod(entry.path, info.st_mode & 0o777)
+                if directory:
+                    inspect(entry.path, name + "/")
+    inspect(root, "")
+    if expected:
+        raise ArchiveError("Incomplete extraction: " + min(expected))
+
+
+def wrapped_tar(archive, payload):
+    if archive.suffix.lower() in TAR_ALIASES or Path(archive.stem).suffix.lower() == ".tar" or payload.suffix.lower() == ".tar":
+        return True
+    with payload.open("rb") as f:
+        header = f.read(512)
+    try:
+        TarInfo.frombuf(header, "utf-8", "surrogateescape")
+        return True
+    except HeaderError:
+        return False
 
 
 def edit(exe, path, version, kind, event, update):
@@ -375,7 +458,7 @@ def process(exe, req, event, conflict, deliver):
         if os.path.lexists(path):
             raise ArchiveError("An archive with this name already exists")
     else:
-        kind, rows, version, multi, protected = listing(exe, path, event, req.get("password", ""))
+        kind, rows, version, multi, protected = listing(exe, path, event, req.get("password", ""), large=action in ("extract", "move"))
     writing = action in ("create", "add", "move")
     if writing and (multi or kind not in formats(exe, event)["formats"]):
         raise ArchiveError("This archive format is read-only")
@@ -393,41 +476,41 @@ def process(exe, req, event, conflict, deliver):
         names = selected(rows, req.get("members"), prefix)
         if action == "move" and not req.get("members"):
             raise ArchiveError("Select members to move")
+        threads = thread_switch(req.get("threads"))
+        password = req.get("password", "")
         with tempfile.TemporaryDirectory(prefix=".omafile-extract-", dir=dest) as tmp:
-            stage = Path(tmp)
-            mapped = {}
-            for name in names:
-                checked(event)
-                rec = rows[name]
-                if rec.get("special"):
-                    raise ArchiveError("Cannot extract a link or special file: " + name)
-                rel = name[len(prefix)+1:] if prefix else name
-                target = stage / rel
-                head = (dest / rel.split("/")[0]).resolve()
-                if path.resolve().is_relative_to(head) or stage.resolve().is_relative_to(head):
-                    raise ArchiveError("Choose another destination; a member would overwrite the archive")
-                mapped[name] = target
-                if rec["folder"]:
-                    target.mkdir(parents=True, exist_ok=True)
-                else:
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    with target.open("xb") as f:
-                        run(exe, ["x", "-so", "-spd", "-ssc", "--", str(path), rec.get("stored", name)], event,
-                            output=f, limit=rec["size"], password=req.get("password",""))
-                    if target.stat().st_size != rec["size"]:
-                        raise ArchiveError("Incomplete member: " + name)
-            for name in sorted(mapped, key=lambda n: n.count("/"), reverse=True):
-                restore_metadata(mapped[name], rows[name])
+            work = Path(tmp)
+            stage = work / "files"
+            unpack(exe, path, rows, names, stage, event, threads, password)
+            if (action == "extract" and req.get("members") is None and not prefix
+                    and kind in STREAM_TYPES and len(names) == 1):
+                payload = stage / names[0]
+                if payload.is_file() and wrapped_tar(path, payload):
+                    inner, rows, *_ = listing(exe, payload, event, large=True)
+                    if inner != "tar":
+                        raise ArchiveError("Compressed stream does not contain a TAR archive")
+                    stage = work / "contents"
+                    names = list(rows)
+                    unpack(exe, payload, rows, names, stage, event, threads, "")
+                    payload.unlink()
             if stamp(path) != version:
                 raise ArchiveError("Archive changed during extraction")
-            result = deliver(list(stage.iterdir()), dest) if mapped else {}
+            checked(event)
+            outputs = list((stage / prefix).iterdir()) if names else []
+            archive = path.resolve()
+            private = work.resolve()
+            for item in outputs:
+                head = (dest / item.name).resolve()
+                if archive.is_relative_to(head) or private.is_relative_to(head):
+                    raise ArchiveError("Choose another destination; a member would overwrite the archive")
+            result = deliver(outputs, dest) if outputs else {}
             if action == "move" and not result.get("errors"):
-                gone = {n for n in mapped if not still_present(mapped[n])}
+                gone = {n for n in names if not still_present(stage / n)}
                 remove = [n for n in gone if not rows[n].get("implicit") and not any(p in gone and not rows[p].get("implicit") for p in parents(n))]
                 if remove:
                     def remove_copied(w):
                         remove_members(exe, w, remove, event, rows)
-                        remaining = listing(exe, w, event)[1]
+                        remaining = listing(exe, w, event, large=True)[1]
                         expected = {n for n in rows if not rows[n].get("implicit") and n not in gone}
                         if expected != {n for n in remaining if not remaining[n].get("implicit")}:
                             raise ArchiveError("7-Zip changed unexpected members; original archive retained")

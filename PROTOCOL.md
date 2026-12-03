@@ -600,7 +600,7 @@ tool's message. The temporary file is removed on failure.
 | `probe`, `identify` | Check the installed `7zip` package and return writable `formats`, or recognize one regular file by content and return `readable`. |
 | `list`, `release` | List a virtual folder or search member paths within it. Returns `rows` (up to 256), `total`, `page`, `pages`, `folder`, `kind`, `protected` and `multipart`. Release drops the cached listing for that path. Neither operation extracts members. |
 | `create`, `add` | Give an absolute archive `path` and absolute `sources`. Create takes a writable `format` and optional `level`, `method`, `threads`, `dictionary`, `solid`, `password`, `hideNames` and `aes`. Add places sources under `folder`; conflicts use the normal `resolve` handshake. |
-| `extract`, `move` | Give an existing `dest` and optional `folder`. Omit `members` to extract the folder contents, or pass a list of full member names. Move requires an explicit selection and removes only delivered members. Links and special members cannot be extracted. |
+| `extract`, `move` | Give an existing `dest`, optional `folder`, `password` and `threads` (0 = automatic, 1-256 = requested). Omit `members` to extract the folder contents, or pass full member names. Whole-archive extraction unwraps compressed TARs. Set `extractHere` on whole-archive extraction for the file manager's grouped, uniquely named output. Move removes only explicitly selected, delivered members. Links and special members cannot be extracted. |
 
 Operations run off the shell thread and support `cancel`. A password is passed through standard input, never in an argument or setting. Updates use a private working archive and replace the original only on success.
 

@@ -64,6 +64,10 @@ Loader {
       if (allowed(cursor)) return
     }
   }
+  function extractHere(entries) {
+    active = true
+    item.start("extract", entries, true)
+  }
   function launch(index) {
     if (!available || browser.picking || !allowed(index)) return
     const targets = browser.compressTargets(browser.menuEntry)

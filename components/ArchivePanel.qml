@@ -48,7 +48,12 @@ C.Popup {
   property var filtered: []
   readonly property int count: Object.keys(chosen).length
 
-  function start(which, targets) {
+  property bool extractHere: false
+  readonly property bool extracting: mode === "extract" || pendingAction === "copy" || pendingAction === "move"
+
+  function start(which, targets, here) {
+    if (job) return
+    extractHere = !!here; extractThreads.value = 0
     mode = which; sources = targets.map(t => t.path); folder = ""; kind = ""; page = 0; pages = 1; total = 0; filtered = []
     chosen = ({}); anchorIndex = -1; collision = null; pendingAction = ""; incoming = []; search.text = ""
     path = targets[0].path; destination.text = Model.dirname(path); message = ""; details = ""
@@ -58,7 +63,7 @@ C.Popup {
     hideNames.checked = false; aes.checked = false
     output.text = Model.compressName(targets)
     open()
-    if (which !== "create") reload()
+    if (which === "view") reload()
   }
   function browse(where) {
     folder = where; search.clear(); debounce.stop(); reload()
@@ -125,12 +130,23 @@ C.Popup {
     })
   }
   function transfer(move) {
-    const fields = { dest: destination.text }
+    const fields = { dest: destination.text, threads: extractThreads.value, extractHere: extractHere }
     if (mode !== "extract") fields.members = Object.keys(chosen).map(k => k.slice(1))
     request(move ? "move" : "extract", fields, m => {
       browser.activePane().refresh()
       const note = message || (move ? "Moved to " : "Extracted to ") + destination.text
-      if (move) reload(note); else message = note
+      if (m.errors && m.errors.length) return
+      if (mode === "extract") {
+        if (sources.length > 1) {
+          const oldDir = Model.dirname(path)
+          sources = sources.slice(1); path = sources[0]
+          if (destination.text === oldDir) destination.text = Model.dirname(path)
+          password.clear(); message = note
+        } else { browser.statusText = note; finish() }
+      } else {
+        pendingAction = ""
+        if (move) reload(note); else message = note
+      }
     })
   }
   function answer(action) {
@@ -155,15 +171,15 @@ C.Popup {
       if (!panel.service.helperReady && panel.job) { panel.job = 0; panel.collision = null; panel.message = "File helper stopped; reopen the archive" }
     }
   }
-  Shortcut { sequence: "Ctrl+V"; enabled: panel.opened && panel.mode === "view" && !destination.activeFocus && !password.activeFocus && !search.activeFocus; onActivated: panel.paste() }
+  Shortcut { sequence: "Ctrl+V"; enabled: panel.opened && panel.mode === "view" && !panel.pendingAction && !password.activeFocus && !destination.activeFocus && !search.activeFocus; onActivated: panel.paste() }
   Shortcut { sequence: "Esc"; enabled: panel.opened; onActivated: panel.finish() }
   Shortcut { sequence: "A"; enabled: panel.opened && !!panel.collision && !panel.collision.folders; onActivated: applyAll.checked = !applyAll.checked }
-  Timer { id: debounce; interval: 160; onTriggered: if (panel.opened && panel.mode !== "create") panel.reload() }
+  Timer { id: debounce; interval: 160; onTriggered: if (panel.opened && panel.mode === "view" && !panel.pendingAction) panel.reload() }
   contentItem: ColumnLayout {
     spacing: Style.space(8)
     RowLayout {
       Layout.fillWidth: true
-      C.Label { text: panel.mode === "create" ? "Add to archive" : panel.mode === "extract" ? "Extract archive" : "7-Zip"; font.bold: true }
+      C.Label { text: panel.mode === "create" ? "Add to archive" : panel.extracting ? (panel.pendingAction === "move" ? "Move out of archive" : "Extract archive") : "7-Zip"; font.bold: true }
       C.Label { Layout.fillWidth: true; textFormat: Text.PlainText; text: panel.path; elide: Text.ElideMiddle }
       Ui.Button { text: panel.job ? "Cancel and close" : "Close"; onClicked: panel.finish() }
     }
@@ -211,21 +227,21 @@ C.Popup {
       Layout.fillWidth: true
       visible: panel.mode !== "create" || ["zip","7z"].includes(format.currentText)
       enabled: !panel.job
-      EditField { id: password; clipboardSource: panel.service; Layout.fillWidth: true; placeholderText: "Password (optional)"; echoMode: TextInput.Password; onAccepted: if (panel.mode !== "create") panel.reload() }
+      EditField { id: password; clipboardSource: panel.service; Layout.fillWidth: true; placeholderText: "Password (optional)"; echoMode: TextInput.Password; onAccepted: if (panel.mode === "view" && !panel.extracting) panel.reload() }
       EditField { id: repeatPassword; clipboardSource: panel.service; visible: panel.mode === "create" && !!password.text; placeholderText: "Confirm password"; echoMode: TextInput.Password }
       C.CheckBox { id: hideNames; visible: panel.mode === "create" && format.currentText === "7z" && !!password.text; text: "Encrypt names" }
       C.CheckBox { id: aes; visible: panel.mode === "create" && format.currentText === "zip" && !!password.text; text: "Use AES-256" }
-      Ui.Button { visible: panel.mode !== "create" && !!password.text; text: "Unlock"; onClicked: panel.reload() }
+      Ui.Button { visible: panel.mode === "view" && !panel.extracting && !!password.text; text: "Unlock"; onClicked: panel.reload() }
     }
     RowLayout {
-      visible: panel.mode !== "create"
+      visible: panel.mode === "view" && !panel.extracting
       Ui.Button { text: "↑"; enabled: !!panel.folder && !panel.job; onClicked: panel.browse(panel.folder.split("/").slice(0,-1).join("/")) }
       C.Label { Layout.fillWidth: true; textFormat: Text.PlainText; text: panel.kind + "  /" + panel.folder; elide: Text.ElideMiddle }
       C.Label { text: "⌕" }
       EditField { id: search; clipboardSource: panel.service; enabled: !panel.job || panel.reading; placeholderText: "ripgrep"; Accessible.name: "ripgrep"; onTextChanged: debounce.restart() }
     }
     RowLayout {
-      visible: panel.mode !== "create"; Layout.fillWidth: true
+      visible: panel.mode === "view" && !panel.extracting; Layout.fillWidth: true
       C.Label { Layout.fillWidth: true; text: "Name" }
       Repeater { model: ["Size","Packed","Modified","Method"]
         C.Label { required property int index; required property string modelData; Layout.preferredWidth: Style.space([70,70,140,65][index]); text: modelData }
@@ -233,7 +249,7 @@ C.Popup {
     }
     ListView {
       id: list
-      visible: panel.mode !== "create"
+      visible: panel.mode === "view" && !panel.extracting
       Layout.fillHeight: true; Layout.fillWidth: true; clip: true
       model: panel.filtered
       C.ScrollBar.vertical: C.ScrollBar {}
@@ -255,22 +271,34 @@ C.Popup {
         }
       }
     }
-    RowLayout {
-      visible: panel.mode !== "create" && !panel.pendingAction && !panel.collision
-      enabled: !panel.job && !!panel.kind
-      EditField { id: destination; clipboardSource: panel.service; Layout.fillWidth: true; placeholderText: "Destination folder" }
-      Ui.Button { text: panel.mode === "extract" ? "Extract all" : "Copy out"; enabled: panel.mode === "extract" || panel.count; onClicked: panel.transfer(false) }
-      Ui.Button { visible: panel.mode === "view"; text: "Move out"; enabled: panel.mutableArchive && panel.count; onClicked: panel.pendingAction = "move" }
-      Ui.Button { visible: panel.mode === "view"; text: "Paste files"; enabled: panel.mutableArchive; onClicked: panel.paste() }
+    GridLayout {
+      columns: 2; Layout.fillWidth: true
+      visible: panel.extracting && !panel.collision
+      enabled: !panel.job
+      C.Label { text: "Destination folder" }
+      EditField { clipboardSource: panel.service; id: destination; Layout.fillWidth: true; placeholderText: "Destination folder" }
+      C.Label { text: "CPU threads (0 = automatic)" }
+      C.SpinBox { id: extractThreads; from: 0; to: 256; editable: visible && activeFocus }
+      C.Label { text: panel.mode === "view" ? panel.count + " selected" : panel.sources.length > 1 ? panel.sources.length + " archives remaining" : "Entire archive" }
+      RowLayout {
+        Ui.Button { visible: panel.mode === "view"; text: "Back"; onClicked: panel.pendingAction = "" }
+        Ui.Button { text: panel.pendingAction === "move" ? "Move out" : "Extract"; enabled: !!destination.text.trim(); onClicked: panel.transfer(panel.pendingAction === "move") }
+      }
     }
     RowLayout {
-      visible: !!panel.pendingAction
-      C.Label { Layout.fillWidth: true; text: panel.pendingAction === "add" ? "Add to archive? (" + panel.incoming.length + " items)" : "Move selected members out of this archive?" }
+      visible: panel.mode === "view" && !panel.pendingAction && !panel.collision
+      enabled: !panel.job && !!panel.kind
+      Ui.Button { text: "Copy out"; enabled: panel.count; onClicked: panel.pendingAction = "copy" }
+      Ui.Button { text: "Move out"; enabled: panel.mutableArchive && panel.count; onClicked: panel.pendingAction = "move" }
+      Ui.Button { text: "Paste files"; enabled: panel.mutableArchive; onClicked: panel.paste() }
+    }
+    RowLayout {
+      visible: panel.pendingAction === "add"
+      C.Label { Layout.fillWidth: true; text: "Add to archive? (" + panel.incoming.length + " items)" }
       Ui.Button { text: "Cancel"; onClicked: panel.pendingAction = "" }
       Ui.Button { text: "Confirm"; onClicked: {
-        const action = panel.pendingAction; panel.pendingAction = ""
-        if (action === "move") panel.transfer(true)
-        else panel.request("add", { sources: panel.incoming }, () => panel.reload(panel.message || "Files added"))
+        panel.pendingAction = ""
+        panel.request("add", { sources: panel.incoming }, () => panel.reload(panel.message || "Files added"))
       } }
     }
     ColumnLayout {
@@ -284,14 +312,14 @@ C.Popup {
         C.CheckBox { id: applyAll; text: "Do for all"; visible: panel.collision && !panel.collision.folders }
       }
     }
-    Item { Layout.fillHeight: true; visible: panel.mode === "create" }
+    Item { Layout.fillHeight: true; visible: panel.mode === "create" || panel.extracting }
     RowLayout {
       Layout.fillWidth: true
       C.Label { Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; maximumLineCount: 3; elide: Text.ElideRight
-        text: panel.message || (panel.mode === "create" ? "Default delegates to 7-Zip." : panel.total + " entries · " + panel.count + " selected" + (panel.count === 1 ? "  |  " + panel.details : "")) }
-      Ui.Button { visible: panel.pages > 1; text: "Previous"; enabled: !panel.job && panel.page > 0; onClicked: panel.reload("", panel.page-1) }
-      C.Label { visible: panel.pages > 1; text: (panel.page+1) + " / " + panel.pages }
-      Ui.Button { visible: panel.pages > 1; text: "Next"; enabled: !panel.job && panel.page+1 < panel.pages; onClicked: panel.reload("", panel.page+1) }
+        text: panel.message || (panel.extracting ? "Automatic uses the threads supported by the archive codec." : panel.mode === "create" ? "Default delegates to 7-Zip." : panel.total + " entries · " + panel.count + " selected" + (panel.count === 1 ? "  |  " + panel.details : "")) }
+      Ui.Button { visible: !panel.extracting && panel.pages > 1; text: "Previous"; enabled: !panel.job && panel.page > 0; onClicked: panel.reload("", panel.page-1) }
+      C.Label { visible: !panel.extracting && panel.pages > 1; text: (panel.page+1) + " / " + panel.pages }
+      Ui.Button { visible: !panel.extracting && panel.pages > 1; text: "Next"; enabled: !panel.job && panel.page+1 < panel.pages; onClicked: panel.reload("", panel.page+1) }
     }
   }
 }

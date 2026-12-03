@@ -5295,6 +5295,20 @@ def op_sevenzip(req, event):
         pass
 
     def deliver(paths, dest):
+        if req.get("extractHere") is True and req.get("action") == "extract" and req.get("members") is None and not req.get("folder"):
+            source = paths[0] if len(paths) == 1 else paths[0].parent
+            want = source.name if len(paths) == 1 else archive_stem(os.path.basename(req["path"]))
+            src_fd, name = open_parent_safely(to_bytes(source))
+            try:
+                dst_fd = open_dir_safely(to_bytes(dest))
+                try:
+                    sevenzip.checked(event)
+                    final = place_unique(name, src_fd, to_bytes(want if want not in ("", ".", "..") else "Archive"), dst_fd)
+                    return {"path": to_str(os.path.join(to_bytes(dest), final))}
+                finally:
+                    os.close(dst_fd)
+            finally:
+                os.close(src_fd)
         result = []
         op_copy_move({"id": req_id, "sources": list(map(str, paths)), "dest": str(dest)}, event, True,
                      lambda _, **fields: result.append(fields))
