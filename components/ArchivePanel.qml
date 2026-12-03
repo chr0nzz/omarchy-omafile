@@ -48,12 +48,19 @@ C.Popup {
   property var filtered: []
   readonly property int count: Object.keys(chosen).length
 
+  property var layers: []
+  property int openingInside: 0
+  property string logText: ""
+  readonly property var layer: layers.length ? layers[layers.length - 1] : null
+  readonly property bool warningOpen: !!collision && collision.t === "archiveWarning"
+  readonly property string selectedMember: count === 1 ? Object.keys(chosen)[0].slice(1) : ""
+  readonly property bool canOpenInside: !!selectedMember && filtered.some(r => r.path === selectedMember && !r.folder && !r.special)
   property bool extractHere: false
   readonly property bool extracting: mode === "extract" || pendingAction === "copy" || pendingAction === "move"
 
   function start(which, targets, here) {
     if (job) return
-    extractHere = !!here; extractThreads.value = 0
+    dropLayers(); logText = ""; extractHere = !!here; extractThreads.value = 0
     mode = which; sources = targets.map(t => t.path); folder = ""; kind = ""; page = 0; pages = 1; total = 0; filtered = []
     chosen = ({}); anchorIndex = -1; collision = null; pendingAction = ""; incoming = []; search.text = ""
     path = targets[0].path; destination.text = Model.dirname(path); message = ""; details = ""
@@ -67,6 +74,34 @@ C.Popup {
   }
   function browse(where) {
     folder = where; search.clear(); debounce.stop(); reload()
+  }
+  function closeLayer(token, archive) {
+    if (token && service && service.helperReady) service.sendOneWay({op:"sevenzip", action:"closeInside", path:archive, nested:token})
+  }
+  function dropLayers() {
+    if (openingInside) { closeLayer("open-" + openingInside, path); openingInside = 0 }
+    for (const entry of layers) closeLayer(entry.token, path)
+    layers = []
+  }
+  function showFolder(where) {
+    folder = where; kind = ""; chosen = ({}); filtered = []; mutableArchive = false
+    search.clear(); debounce.stop(); reload()
+  }
+  function openInside(member) {
+    if (job || !member) return
+    request("openInside", {member:member, threads:extractThreads.value}, m => {
+      openingInside = 0
+      layers = layers.concat([{token:m.nested, member:member, folder:folder, writable:m.writable}])
+      showFolder("")
+    })
+    openingInside = job
+  }
+  function up() {
+    if (folder) { browse(folder.split("/").slice(0,-1).join("/")); return }
+    if (!layer) return
+    const previous = layer
+    layers = layers.slice(0,-1); closeLayer(previous.token, path)
+    showFolder(previous.folder)
   }
   function selectRow(i, mods) {
     let next = (mods & (Qt.ControlModifier | Qt.ShiftModifier)) ? Object.assign({}, chosen) : {}
@@ -86,20 +121,22 @@ C.Popup {
       if (!reading || action !== "list") return
       service.cancel(job)
     }
+    const archive = path
     const current = ++generation
     reading = action === "list"
     message = "7-Zip: " + action + "…"
-    job = service.request(Object.assign({ op: "sevenzip", action: action, path: path, folder: folder,
+    job = service.request(Object.assign({ op: "sevenzip", action: action, path: path, folder: folder, nested: layer ? layer.token : "",
       password: password.visible ? password.text : "" }, fields), {
       onData: m => {
         if (current !== generation) return
-        if (m.t === "conflict") { collision = m; applyAll.checked = false }
+        if (m.t === "conflict" || m.t === "archiveWarning") { collision = m; applyAll.checked = false }
         if (m.t === "progress" && m.current) message = Model.basename(m.current)
       },
       onDone: m => {
-        if (current !== generation) return
+        if (current !== generation) { if (m.nested) closeLayer(m.nested, archive); return }
         job = 0; reading = false; collision = null
         let errors = m.errors || []
+        if (m.warnings && m.warnings.length) logText = m.warnings.join("\n")
         message = errors.length ? errors[0].message : (m.skipped ? m.skipped + " skipped" : "")
         if (done) done(m)
       },
@@ -115,12 +152,12 @@ C.Popup {
     anchorIndex = -1
     request("list", {page: requestedPage, query: search.text}, m => {
       kind = m.kind; filtered = m.rows; page = m.page; pages = m.pages; total = m.total; folder = m.folder
-      mutableArchive = !m.multipart && !m.protected && ["7z","zip","tar","wim"].includes(kind)
-      list.positionViewAtBeginning(); message = note || ""
+      mutableArchive = (!layer || layer.writable) && !m.multipart && !m.protected && ["7z","zip","tar","wim"].includes(kind)
+      list.positionViewAtBeginning(); message = note || (m.warnings || []).join("\n")
     })
   }
   function paste() {
-    if (job || !mutableArchive || mode !== "view" || pendingAction) return
+    if (job || layer || !mutableArchive || mode !== "view" || pendingAction) return
     const current = generation
     service.readSystemClipboard(sys => {
       if (!opened || job || current !== generation) return
@@ -134,15 +171,19 @@ C.Popup {
     if (mode !== "extract") fields.members = Object.keys(chosen).map(k => k.slice(1))
     request(move ? "move" : "extract", fields, m => {
       browser.activePane().refresh()
-      const note = message || (move ? "Moved to " : "Extracted to ") + destination.text
+      const note = m.nothingExtracted ? "No files extracted" : m.sourceRetained ? "Copied readable files; source archive retained" : message || (move ? "Moved to " : "Extracted to ") + destination.text
       if (m.errors && m.errors.length) return
+      if (m.rewritten) { pendingAction = ""; dropLayers(); showFolder(""); browser.statusText = note; return }
       if (mode === "extract") {
         if (sources.length > 1) {
           const oldDir = Model.dirname(path)
           sources = sources.slice(1); path = sources[0]
           if (destination.text === oldDir) destination.text = Model.dirname(path)
           password.clear(); message = note
-        } else { browser.statusText = note; finish() }
+        } else {
+          browser.statusText = note
+          if (m.warnings && m.warnings.length) { mode = "done"; password.clear(); message = note } else finish()
+        }
       } else {
         pendingAction = ""
         if (move) reload(note); else message = note
@@ -158,6 +199,7 @@ C.Popup {
     generation++; job = 0; close()
   }
   function release() {
+    dropLayers()
     generation++; debounce.stop()
     if (job && service) service.cancel(job)
     if (path && mode !== "create" && service && service.helperReady) service.sendOneWay({op:"sevenzip",action:"release",path:path})
@@ -173,14 +215,14 @@ C.Popup {
   }
   Shortcut { sequence: "Ctrl+V"; enabled: panel.opened && panel.mode === "view" && !panel.pendingAction && !password.activeFocus && !destination.activeFocus && !search.activeFocus; onActivated: panel.paste() }
   Shortcut { sequence: "Esc"; enabled: panel.opened; onActivated: panel.finish() }
-  Shortcut { sequence: "A"; enabled: panel.opened && !!panel.collision && !panel.collision.folders; onActivated: applyAll.checked = !applyAll.checked }
+  Shortcut { sequence: "A"; enabled: panel.opened && !!panel.collision && !panel.warningOpen && !panel.collision.folders; onActivated: applyAll.checked = !applyAll.checked }
   Timer { id: debounce; interval: 160; onTriggered: if (panel.opened && panel.mode === "view" && !panel.pendingAction) panel.reload() }
   contentItem: ColumnLayout {
     spacing: Style.space(8)
     RowLayout {
       Layout.fillWidth: true
       C.Label { text: panel.mode === "create" ? "Add to archive" : panel.extracting ? (panel.pendingAction === "move" ? "Move out of archive" : "Extract archive") : "7-Zip"; font.bold: true }
-      C.Label { Layout.fillWidth: true; textFormat: Text.PlainText; text: panel.path; elide: Text.ElideMiddle }
+      C.Label { Layout.fillWidth: true; textFormat: Text.PlainText; text: [panel.path].concat(panel.layers.map(l => l.member)).join("  ›  "); elide: Text.ElideMiddle }
       Ui.Button { text: panel.job ? "Cancel and close" : "Close"; onClicked: panel.finish() }
     }
     ColumnLayout {
@@ -225,7 +267,7 @@ C.Popup {
     }
     RowLayout {
       Layout.fillWidth: true
-      visible: panel.mode !== "create" || ["zip","7z"].includes(format.currentText)
+      visible: panel.mode !== "done" && (panel.mode !== "create" || ["zip","7z"].includes(format.currentText))
       enabled: !panel.job
       EditField { id: password; clipboardSource: panel.service; Layout.fillWidth: true; placeholderText: "Password (optional)"; echoMode: TextInput.Password; onAccepted: if (panel.mode === "view" && !panel.extracting) panel.reload() }
       EditField { id: repeatPassword; clipboardSource: panel.service; visible: panel.mode === "create" && !!password.text; placeholderText: "Confirm password"; echoMode: TextInput.Password }
@@ -235,7 +277,7 @@ C.Popup {
     }
     RowLayout {
       visible: panel.mode === "view" && !panel.extracting
-      Ui.Button { text: "↑"; enabled: !!panel.folder && !panel.job; onClicked: panel.browse(panel.folder.split("/").slice(0,-1).join("/")) }
+      Ui.Button { text: "↑"; enabled: (!!panel.folder || !!panel.layer) && !panel.job; onClicked: panel.up() }
       C.Label { Layout.fillWidth: true; textFormat: Text.PlainText; text: panel.kind + "  /" + panel.folder; elide: Text.ElideMiddle }
       C.Label { text: "⌕" }
       EditField { id: search; clipboardSource: panel.service; enabled: !panel.job || panel.reading; placeholderText: "ripgrep"; Accessible.name: "ripgrep"; onTextChanged: debounce.restart() }
@@ -267,7 +309,7 @@ C.Popup {
         }
         MouseArea { anchors.fill: parent; enabled: !panel.job
           onClicked: mouse => panel.selectRow(index, mouse.modifiers)
-          onDoubleClicked: if (modelData.folder) panel.browse(modelData.path)
+          onDoubleClicked: if (modelData.folder) panel.browse(modelData.path); else if (!modelData.special) panel.openInside(modelData.path)
         }
       }
     }
@@ -288,9 +330,10 @@ C.Popup {
     RowLayout {
       visible: panel.mode === "view" && !panel.pendingAction && !panel.collision
       enabled: !panel.job && !!panel.kind
+      Ui.Button { text: "Open inside"; enabled: panel.canOpenInside; onClicked: panel.openInside(panel.selectedMember) }
       Ui.Button { text: "Copy out"; enabled: panel.count; onClicked: panel.pendingAction = "copy" }
       Ui.Button { text: "Move out"; enabled: panel.mutableArchive && panel.count; onClicked: panel.pendingAction = "move" }
-      Ui.Button { text: "Paste files"; enabled: panel.mutableArchive; onClicked: panel.paste() }
+      Ui.Button { text: "Paste files"; enabled: !panel.layer && panel.mutableArchive; onClicked: panel.paste() }
     }
     RowLayout {
       visible: panel.pendingAction === "add"
@@ -301,15 +344,19 @@ C.Popup {
         panel.request("add", { sources: panel.incoming }, () => panel.reload(panel.message || "Files added"))
       } }
     }
+    C.ScrollView {
+      id: consoleView; visible: panel.warningOpen || !!panel.logText; Layout.fillWidth: true; Layout.preferredHeight: Style.space(96); contentWidth: availableWidth
+      C.Label { width: consoleView.availableWidth; textFormat: Text.PlainText; wrapMode: Text.WrapAnywhere; text: panel.warningOpen ? panel.collision.message : panel.logText }
+    }
     ColumnLayout {
       visible: !!panel.collision
-      C.Label { Layout.fillWidth: true; textFormat: Text.PlainText; elide: Text.ElideMiddle; text: panel.collision ? (panel.collision.folders ? "Choose how folders are handled" : "File exists: " + panel.collision.dest) : "" }
+      C.Label { Layout.fillWidth: true; textFormat: Text.PlainText; elide: Text.ElideMiddle; text: panel.warningOpen ? "Extract anyway?" : panel.collision ? (panel.collision.folders ? "Choose how folders are handled" : "File exists: " + panel.collision.dest) : "" }
       RowLayout {
         Repeater {
-          model: panel.collision && panel.collision.folders ? [["Replace (folders)","overwrite"],["Merge (recursive)","merge"]] : [["Replace","overwrite"],["Keep both","rename"],["Skip","skip"]]
+          model: panel.warningOpen ? [["Continue","continue"],["Continue for all","continueAll"],["Cancel","cancel"]] : panel.collision && panel.collision.folders ? [["Replace (folders)","overwrite"],["Merge (recursive)","merge"]] : [["Replace","overwrite"],["Keep both","rename"],["Skip","skip"]]
           Ui.Button { required property var modelData; text: modelData[0]; onClicked: panel.answer(modelData[1]) }
         }
-        C.CheckBox { id: applyAll; text: "Do for all"; visible: panel.collision && !panel.collision.folders }
+        C.CheckBox { id: applyAll; text: "Do for all"; visible: panel.collision && !panel.warningOpen && !panel.collision.folders }
       }
     }
     Item { Layout.fillHeight: true; visible: panel.mode === "create" || panel.extracting }

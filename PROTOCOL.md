@@ -601,8 +601,11 @@ tool's message. The temporary file is removed on failure.
 | `list`, `release` | List a virtual folder or search member paths within it. Returns `rows` (up to 256), `total`, `page`, `pages`, `folder`, `kind`, `protected` and `multipart`. Release drops the cached listing for that path. Neither operation extracts members. |
 | `create`, `add` | Give an absolute archive `path` and absolute `sources`. Create takes a writable `format` and optional `level`, `method`, `threads`, `dictionary`, `solid`, `password`, `hideNames` and `aes`. Add places sources under `folder`; conflicts use the normal `resolve` handshake. |
 | `extract`, `move` | Give an existing `dest`, optional `folder`, `password` and `threads` (0 = automatic, 1-256 = requested). Omit `members` to extract the folder contents, or pass full member names. Whole-archive extraction unwraps compressed TARs. Set `extractHere` on whole-archive extraction for the file manager's grouped, uniquely named output. Move removes only explicitly selected, delivered members. Links and special members cannot be extracted. |
+| `openInside`, `closeInside` | Open a regular `member` and receive a `nested` handle and `writable` flag. Keep the original archive `path` when passing that handle to list, extract, move, open another layer or close it. A successful nested move returns `rewritten: true`. |
 
 Operations run off the shell thread and support `cancel`. A password is passed through standard input, never in an argument or setting. Updates use a private working archive and replace the original only on success.
+
+An `archiveWarning` event includes the native or member diagnostic and a `seq`. Reply with `resolve` and `continue`, `continueAll` (this job only), or `cancel`. Completed operations can return `warnings`, `nothingExtracted`, or `sourceRetained` when a partial move copied readable files but left the archive untouched.
 
 ### transcode
 

@@ -762,38 +762,44 @@ def ask_conflict(req_id, cancel_event, source_str, dest_str, dest_bytes, job_sta
         dmtime = int(dlst.st_mtime)
     except OSError:
         dkind, dsize, dmtime = "f", 0, 0
-    ev = threading.Event()
-    with CONFLICT_LOCK:
-        if req_id in PENDING_CONFLICTS:
-            return "cancel"
-        CONFLICT_SEQ[0] += 1
-        seq = CONFLICT_SEQ[0]
-        PENDING_CONFLICTS[req_id] = {"event": ev, "action": None, "applyAll": False, "seq": seq}
-    emit({"id": req_id, "t": "conflict", "source": source_str, "dest": dest_str,
-          "destKind": dkind, "destSize": dsize, "destMtime": dmtime, "seq": seq, "folders": folders})
-    while True:
-        if cancel_event.is_set():
-            with CONFLICT_LOCK:
-                PENDING_CONFLICTS.pop(req_id, None)
-            return "cancel"
-        if ev.wait(timeout=0.1):
-            break
-    with CONFLICT_LOCK:
-        info = PENDING_CONFLICTS.pop(req_id, None)
+    info = wait_resolution(req_id, cancel_event, dict(t="conflict", source=source_str, dest=dest_str,
+                                                   destKind=dkind, destSize=dsize, destMtime=dmtime, folders=folders))
     action = info["action"] if info else "cancel"
     if not folders and info and info.get("applyAll") and action in ("overwrite", "skip", "rename"):
         job_state["applyAll"] = action
     return action
 
+def wait_resolution(req_id, cancel_event, payload):
+    ev = threading.Event()
+    with CONFLICT_LOCK:
+        if req_id in PENDING_CONFLICTS:
+            return None
+        CONFLICT_SEQ[0] += 1
+        seq = CONFLICT_SEQ[0]
+        PENDING_CONFLICTS[req_id] = {"event": ev, "action": None, "applyAll": False, "seq": seq, "warning": payload["t"] == "archiveWarning"}
+    emit(dict(payload, id=req_id, seq=seq))
+    while True:
+        if cancel_event.is_set():
+            with CONFLICT_LOCK:
+                PENDING_CONFLICTS.pop(req_id, None)
+            return None
+        if ev.wait(timeout=0.1):
+            break
+    with CONFLICT_LOCK:
+        info = PENDING_CONFLICTS.pop(req_id, None)
+    return info
+
+
 def op_resolve(req):
     req_id = req["id"]
     action = req.get("action")
     apply_all = bool(req.get("applyAll", False))
-    if action not in ("overwrite", "skip", "rename", "cancel", "merge"):
-        action = "cancel"
     with CONFLICT_LOCK:
         info = PENDING_CONFLICTS.get(req_id)
         if info and req.get("seq") == info["seq"] and info["action"] is None:
+            allowed = ("continue", "continueAll") if info.get("warning") else ("overwrite", "skip", "rename", "merge")
+            if action not in allowed:
+                action = "cancel"
             info["action"] = action
             info["applyAll"] = apply_all
             info["event"].set()
@@ -5276,6 +5282,19 @@ def sevenzip_program():
 def op_sevenzip(req, event):
     import sevenzip
     req_id = req["id"]
+    allow_remaining = False
+    def confirm(message):
+        nonlocal allow_remaining
+        if allow_remaining:
+            return True
+        reply = wait_resolution(req_id, event, dict(t="archiveWarning", message=message))
+        choice = reply["action"] if reply else "cancel"
+        allow_remaining = choice == "continueAll"
+        return allow_remaining or choice == "continue"
+    if req.get("action") == "closeInside":
+        sevenzip.process(None, req, event, None, None)
+        send_done(req_id)
+        return
     action = req.get("action")
     if action == "release":
         sevenzip.release(req.get("path"))
@@ -5324,7 +5343,7 @@ def op_sevenzip(req, event):
                 return
             ACTIVE_ARCHIVES.add(key)
     try:
-        result = sevenzip.process(sevenzip_program(), req, event, conflict, deliver)
+        result = sevenzip.process(sevenzip_program(), req, event, conflict, deliver, confirm)
         sevenzip.checked(event)
         send_done(req_id, **result)
     except DeliveryReported:
