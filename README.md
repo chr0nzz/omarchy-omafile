@@ -117,6 +117,21 @@ To make an archive, select files or folders, right click and choose **Compressâ€
 
 Right click a picture or video, or several, and choose **Transcodeâ€¦** to make a copy for sharing, with the same presets as Omarchy's `omarchy transcode`. Pictures become JPG, PNG, WebP, AVIF or JPEG XL at high (3160 px wide), medium (2160 px), low (1080 px) or their original size, turned the right way up and without their metadata, such as where a photo was taken. Videos become MP4 or GIF at 4K, 1080p, 720p or their original size, also without metadata. Original size keeps every pixel, except that a video's width and height are rounded down to even numbers, which MP4 needs. The copy is made next to each file as `name-size.format`, shows in the Transfers panel with a cancel button, and is selected when it is done. An existing file is never replaced: the copy gets a number. Unlike `omarchy transcode`, it does not replace your clipboard. WebP and AVIF are much smaller than JPG at the same quality and keep transparency, which JPG cannot; AVIF is the smallest but slower to make. JPEG XL is as small, is the best choice for keeping your own pictures, and is still not opened by every app or browser, so WebP is safer for sending. For a JPG, JPEG XL also offers **Lossless repack**: the picture is packed about 20 percent smaller with every pixel and its metadata kept, and `djxl` turns it back into a byte for byte copy of the original JPG. Lossless repack needs `cjxl` from libjxl, which Omarchy installs. Transcoding needs ImageMagick for pictures and `ffmpeg` for videos, which Omarchy installs.
 
+### Sharing a file as a link
+
+Turn on **Settings > Linkoder** to add **link / safe / make** to a single file's menu. Link can open executable HTML or JavaScript in the viewer; use Safe when you want the non-executable text form instead. Make opens a file share in the Make viewer. Shift-click copies just the fragment. From the keyboard, choose a mode with Left or Right and press Enter or Shift+Enter. A link over 120,000 bytes is copied in full instead of opened.
+
+Encoding runs locally with Bun or Node.js 18+. **Open links with** defaults to the system handler. Choose an installed application by name or desktop ID, or select **Custom command** for an executable and optional flags. The URL is passed as an argument. This setting only affects Linkoder. Anyone with the link can read its contents.
+
+Chromium Browsers can understand 1mil characters in the URL. These are made for sharing small (< \~1mb) files, and/or pretty-viewing markdown.
+LnKr is a static link previewer, along with MkIt.&#x20;
+They are repo-agnostic forks of p2r3's ha.mr (link compressor) and convert.to.it (file converter). Both are static github pages sites. Your own fork's LnKr can be made aware of MkIt's baseURL if choosing to self-host.
+They can be put on any subdomain or site of your own.
+You can host them yourself (enable github pages, use CommanderTurtle/ln.kr & CommanderTurtle/mk.it and turn pages on).&#x20;
+Or, use the fork's native static pages (a.shel.sh and app.shel.sh/make)
+They're static html pages with no backend, entirely reliant on js and utilizing no network-activity.
+Last checked good sha-hashes at 0a814e8 + 28842c9
+
 ### Editing text
 
 Right click a text file and choose **Edit**, or press Ctrl+E, to edit it inside Omafile without opening another app. It is meant for quick changes to config files, notes and scripts up to 1 MB.
@@ -436,6 +451,9 @@ Configure these keys through the Omarchy bar widget settings:
 | `terminal` | Terminal command to open in the current directory |
 | `editorChoice` | Open in editor: empty to ask the first time, `omarchy` for Omarchy's default, `omafile` for Omafile's own editor, `own` for `editor` |
 | `editor` | Editor command, used when `editorChoice` is `own` |
+| `lnkrEnabled` / `lnkrVariant` | Show Linkoder for individual files (off by default); choose codec v1 through v4 (default v3) |
+| `lnkrLinkBase` / `lnkrMakeBase` | Link and Make viewer bases. Defaults: `a.shel.sh` and `app.shel.sh/make`. A trailing slash is optional |
+| `lnkrLauncher` / `lnkrLauncherCommand` | Empty uses the system default; select an installed desktop app or a custom command in Settings > Linkoder |
 | `agent` | Command Open ... here runs in a terminal. Empty for your Omarchy default agent, then Claude Code |
 | `showTransferBadge` | Show a progress ring on the bar icon while a transfer runs |
 | `showDrives` | Show the Drives section in the sidebar |

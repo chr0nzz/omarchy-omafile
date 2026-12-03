@@ -1,0 +1,129 @@
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import threading
+import time
+from urllib.parse import urlsplit
+
+WORKER = Path(__file__).resolve().parent / "linkoding" / "worker.cjs"
+SLOTS = threading.BoundedSemaphore(12)
+CAP = 1_000_000
+OVERSIZE = "!oversize"
+
+
+def base(value, default):
+    value = str(value or "").strip().rstrip("/") or default
+    url = value if "://" in value else "https://" + value
+    parts = urlsplit(url)
+    if (len(url) > 4096 or parts.scheme not in ("https", "http") or not parts.hostname or parts.username is not None
+            or parts.password is not None or any(c.isspace() or ord(c) < 32 or c in "\\?#" for c in url)):
+        raise ValueError("Enter a host and optional path, without a query or fragment")
+    _ = parts.port
+    return url + "/"
+
+
+def dispatch(mode, version, attempt):
+    if mode == "make":
+        code = attempt({"make": True})
+    else:
+        primary = {mode: True, "version": version}
+        try:
+            code = attempt(primary)
+        except InterruptedError:
+            raise
+        except subprocess.TimeoutExpired:
+            code = attempt({"version": 4})
+        except (OSError, RuntimeError):
+            code = attempt(primary)
+        else:
+            if code == OVERSIZE or len(code.encode("utf-8")) > CAP:
+                code = attempt({mode: True, "version": 3, "b64Src": True})
+    if code == OVERSIZE or len(code.encode("utf-8")) > CAP:
+        raise ValueError("Encoded link exceeds 1,000,000 bytes")
+    if not code.startswith("#") or "\n" in code:
+        raise ValueError("Encoder did not return a fragment")
+    return code
+
+
+def check_cancelled(event):
+    if event.is_set():
+        raise InterruptedError("Link encoding cancelled")
+
+
+def trusted_runtime():
+    owners = {0, os.geteuid()}
+    def resolve(path, hops=0):
+        if hops > 40 or not path.is_absolute() or ".." in path.parts:
+            return None
+        current = Path("/")
+        for i, part in enumerate(path.parts[1:], 2):
+            current /= part
+            info = current.lstat()
+            if info.st_uid not in owners:
+                return None
+            if stat.S_ISLNK(info.st_mode):
+                target = os.readlink(current)
+                return resolve(Path(os.path.normpath(current.parent / target)).joinpath(*path.parts[i:]), hops + 1)
+            if info.st_mode & 0o022:
+                return None
+        return current if current.is_file() and os.access(current, os.X_OK) else None
+    for name in ("bun", "node"):
+        for folder in os.get_exec_path():
+            try:
+                executable = resolve(Path(folder) / name)
+                if executable:
+                    return str(executable)
+            except OSError:
+                continue
+    raise ValueError("Install Bun or Node.js 18+ to use Linkoder")
+
+
+def encode(req, env, runtime, fd, event):
+    variant, mode = req.get("variant"), req.get("mode")
+    if mode not in ("safe", "rich", "make") or variant not in ("v1","v2","v3","v4"):
+        raise ValueError("Select a Linkoder mode and version")
+    link = base(req.get("linkBase"), "a.shel.sh")
+    make = base(req.get("makeBase"), "app.shel.sh/make")
+    def attempt(flags):
+        check_cancelled(event)
+        job = dict(flags, path="/proc/self/fd/%d" % fd, name=os.path.basename(req["path"]), makeBase=make)
+        with subprocess.Popen([runtime, str(WORKER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, cwd=WORKER.parent, env=env, pass_fds=(fd,)) as proc:
+            deadline = time.monotonic() + 15
+            data = json.dumps(job).encode("ascii")
+            try:
+                while True:
+                    check_cancelled(event)
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise subprocess.TimeoutExpired(proc.args, 15)
+                    try:
+                        output, err = proc.communicate(data, timeout=min(remaining, 0.25))
+                        break
+                    except subprocess.TimeoutExpired:
+                        data = None
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+            if proc.returncode:
+                raise RuntimeError(err.decode("utf-8", "replace").strip()[:1000] or "Encoder failed")
+            return output.decode("utf-8").rstrip("\n")
+    deadline = time.monotonic() + 15
+    while not SLOTS.acquire(timeout=0.25):
+        check_cancelled(event)
+        if time.monotonic() >= deadline:
+            raise ValueError("All Linkoding workers are busy; try again")
+    try:
+        code = dispatch(mode, int(variant[1]), attempt)
+    finally:
+        SLOTS.release()
+    return code, (make if code.startswith("#share:") else link) + code
+
+
+def deliver(code, url, fragment, copy):
+    if fragment or len(url.encode("utf-8")) > 120000:
+        copy(code if fragment else url)
+        return {"copied": "fragment" if fragment else "url"}
+    return {"url": url}

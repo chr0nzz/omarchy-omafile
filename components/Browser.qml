@@ -19,6 +19,7 @@ Item {
 
   property bool pickerWindow: false
   property var pickerRequest: null
+  Linkoder { id: linkoder; browser: root }
 
   property bool split: false
   property int activeSide: 0
@@ -1484,6 +1485,8 @@ Item {
       items.push({ key: "copy", label: "Copy", glyph: Icons.actionGlyph("copy"), hint: "Ctrl+C" })
       items.push({ key: "paste", label: "Paste", glyph: Icons.actionGlyph("paste"), hint: "Ctrl+V", disabled: !service })
       items.push({ key: "copypath", label: "Copy path", glyph: Icons.actionGlyph("copy") })
+      if (linkoder.canLink(entry))
+        items.push({ key: "linkoder", kind: "linkoder", label: "Linkoder" })
       if (entry.isLink && !entry.isBroken && entry.linkTarget)
         items.push({ key: "reveallink", label: "Go to link target", glyph: Icons.actionGlyph("open") })
       separator()
@@ -1786,6 +1789,7 @@ Item {
       runZoom(key.substring(5))
       return
     }
+    if (key === "linkoder") { linkoder.launch(linkoder.cursor, shiftHeld); return }
     if (key.indexOf("place:") === 0) {
       var row = menuEntry
       menuOpen = false
@@ -2355,6 +2359,7 @@ Item {
   }
 
   function closeMenu() {
+    linkoder.cursor = 0
     menuOpen = false
     menuKind = ""
     menuCursor = -1
@@ -2513,6 +2518,16 @@ Item {
     if (event.key === Qt.Key_Up) { moveMenuCursor(-1); return true }
     if (event.key === Qt.Key_Home) { menuCursor = firstMenuIndex(); return true }
     if (event.key === Qt.Key_End) { menuCursor = lastMenuIndex(); return true }
+    if (menuCursor >= 0 && menuActions[menuCursor] && menuActions[menuCursor].kind === "linkoder") {
+      if (event.key === Qt.Key_Left || event.key === Qt.Key_Right) {
+        linkoder.cursor = (linkoder.cursor + (event.key === Qt.Key_Right ? 1 : 2)) % 3
+        return true
+      }
+      if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+        linkoder.launch(linkoder.cursor, event.modifiers & Qt.ShiftModifier)
+        return true
+      }
+    }
     if (menuKind === "view") {
       var onZoom = menuCursor >= 0 && menuCursor < menuActions.length
         && menuActions[menuCursor].kind === "zoom"
@@ -3342,11 +3357,12 @@ Item {
               anchors.fill: parent
               visible: modelData.label !== "" && !menuRow.isHeader
               radius: Style.cornerRadius
-              color: menuRow.highlighted ? Color.menu.selectedBackground : "transparent"
+              color: menuRow.highlighted && modelData.kind !== "linkoder" ? Color.menu.selectedBackground : "transparent"
 
               HoverHandler { id: itemHover }
 
               Row {
+                visible: menuRow.modelData.kind !== "linkoder"
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.leftMargin: Style.space(8)
@@ -3389,8 +3405,15 @@ Item {
 
               MouseArea {
                 anchors.fill: parent
-                enabled: !modelData.disabled && !menuRow.isZoom
+                enabled: !modelData.disabled && !menuRow.isZoom && modelData.kind !== "linkoder"
                 onClicked: root.runAction(modelData.key)
+              }
+
+              Loader {
+                active: menuRow.modelData.kind === "linkoder"
+                anchors.centerIn: parent
+                height: parent.height
+                sourceComponent: LinkoderMenu { tool: linkoder; current: root.menuCursor === menuRow.index }
               }
 
               Row {
@@ -4380,6 +4403,12 @@ Item {
                   }
                 }
 
+                Loader {
+                  width: settingsColumn.width
+                  active: root.dialogMode === "settings" && root.settingsSection === "linkoder"
+                  visible: active
+                  sourceComponent: LinkoderSettings { browser: root }
+                }
                 Column {
                   width: settingsColumn.width
                   spacing: Style.space(4)
@@ -5053,6 +5082,7 @@ Item {
       { key: "view", label: "View size" },
       { key: "deleting", label: "Deleting" },
       { key: "commands", label: "Commands" },
+      { key: "linkoder", label: "Linkoder" },
       { key: "bar", label: "Bar and trash" },
       { key: "drives", label: "Drives" }
     ]

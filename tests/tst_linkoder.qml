@@ -1,0 +1,75 @@
+import QtQuick
+import QtTest
+import "../components" as Plugin
+
+TestCase {
+  id: test
+  name: "Linkoder"
+  property bool enabledSetting: false
+  property bool picking: false
+  property int selectedCount: 1
+  property string statusText: ""
+  property var menuEntry: ({kind: "f", path: "/tmp/file.md", name: "file.md"})
+  property var service: test
+  property var payload: null
+  property var reply: null
+  property var opened: []
+  property var cancelled: []
+  function activePane() { return test }
+  function boolSetting(key, fallback) { return key === "lnkrEnabled" ? enabledSetting : fallback }
+  function textSetting(key, fallback) { return key === "lnkrMakeBase" ? "example.org/make" : fallback }
+  function closeMenu() {}
+  function request(data, handlers) { payload = data; reply = handlers; return 41 }
+  property string launcherError: ""
+  function openLinkoderUrl(url) { if (!launcherError) opened.push(url); return launcherError }
+  function cancel(id) { cancelled.push(id) }
+
+  Plugin.Linkoder { id: tool; browser: test }
+  function init() {
+    enabledSetting = false; picking = false; selectedCount = 1
+    payload = null; reply = null; opened = []; cancelled = []; statusText = ""; launcherError = ""
+  }
+  function test_selection() {
+    verify(!tool.canLink(menuEntry))
+    enabledSetting = true
+    verify(tool.canLink(menuEntry))
+    verify(!tool.canLink({kind: "d"}))
+    verify(!tool.canLink({kind: "b"}))
+    selectedCount = 2
+    verify(!tool.canLink(menuEntry))
+    selectedCount = 1; picking = true
+    verify(!tool.canLink(menuEntry))
+  }
+  function test_open_and_copy() {
+    enabledSetting = true
+    tool.launch(0, false)
+    compare(payload, {op: "linkoder", mode: "rich", path: menuEntry.path, fragment: false,
+                      variant: "v3", linkBase: "a.shel.sh", makeBase: "example.org/make"})
+    reply.onDone({id: 41, url: "https://example.org/#m:+&#"})
+    compare(opened, ["https://example.org/#m:+&#"])
+    tool.launch(1, true)
+    compare(payload.mode, "safe"); verify(payload.fragment)
+    reply.onDone({id: 41, copied: "fragment"})
+    compare(statusText, "Copied fragment for file.md"); compare(opened.length, 1)
+    tool.launch(2, false)
+    compare(payload.mode, "make")
+    reply.onDone({id: 41, copied: "url"})
+    compare(statusText, "Copied full link for file.md"); compare(opened.length, 1)
+  }
+  function test_unavailable_launcher() {
+    enabledSetting = true
+    launcherError = "Application unavailable"
+    tool.launch(0, false)
+    reply.onDone({id: 41, url: "https://example.org/#data"})
+    compare(statusText, launcherError)
+    compare(opened.length, 0)
+  }
+  function test_cancel_before_reply() {
+    enabledSetting = true
+    tool.launch(0, false)
+    enabledSetting = false
+    compare(cancelled, [41])
+    reply.onDone({id: 41, url: "https://example.org/#old"})
+    compare(opened.length, 0)
+  }
+}
