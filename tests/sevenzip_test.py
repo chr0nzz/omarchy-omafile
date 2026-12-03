@@ -1,0 +1,174 @@
+import os
+from pathlib import Path
+import runpy
+import shutil
+import sys
+import tempfile
+import threading
+import tarfile
+import unittest
+import zipfile
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
+import sevenzip as z
+
+
+@unittest.skipUnless(os.environ.get("SEVENZIP") or shutil.which("7z"), "7zip required")
+class ArchiveWorkflow(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.base = Path(self.temp.name)
+        self.archive = self.base / "sample.zip"
+        self.exe = os.environ.get("SEVENZIP") or shutil.which("7z")
+        self.choice = "overwrite"
+        self.dest = self.base / "dest"
+        self.dest.mkdir()
+
+    def call(self, action, **fields):
+        def deliver(paths, dest):
+            for path in paths:
+                shutil.move(str(path), dest)
+            return {}
+        return z.process(self.exe, dict(path=str(self.archive), action=action, **fields),
+                         threading.Event(), lambda *_: self.choice, deliver)
+
+    def file(self, name, text):
+        p = self.base / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+        return str(p)
+
+    def test_workflow(self):
+        self.file("examples/alpha.txt", "a")
+        empty = self.base / "examples/empty"
+        empty.mkdir()
+        self.call("create", format="zip", sources=[str(empty.parent), self.file("-beta.txt", "b")], threads=2)
+        original = self.archive.read_bytes()
+        entries = self.call("list", folder="examples")["rows"]
+        self.assertEqual(original, self.archive.read_bytes())
+        self.assertFalse(list(self.dest.iterdir()))
+        self.assertIn("examples/empty", [r["path"] for r in entries if r["folder"]])
+        self.choice = "rename"
+        self.call("add", sources=[self.file("else/alpha.txt", "different")], folder="examples")
+        self.call("move", members=["examples/alpha.txt", "examples/alpha (2).txt"], folder="examples", dest=str(self.dest))
+        self.assertEqual((self.dest / "alpha (2).txt").read_text(), "different")
+        remaining = {r["path"] for r in self.call("list")["rows"]}
+        self.assertEqual(remaining, {"examples", "-beta.txt"})
+        self.assertEqual([r["path"] for r in self.call("list", folder="examples")["rows"]], ["examples/empty"])
+        self.call("extract", dest=str(self.dest))
+        self.assertEqual((self.dest / "-beta.txt").read_text(), "b")
+
+    def test_declined_replacement_and_cancellation_keep_original(self):
+        path = self.file("first.txt", "first")
+        self.call("create", format="7z", sources=[path])
+        before = self.archive.read_bytes()
+        self.choice = "skip"
+        self.call("add", sources=[path])
+        self.assertEqual(before, self.archive.read_bytes())
+        self.choice = "cancel"
+        with self.assertRaises(z.ArchiveError):
+            self.call("add", sources=[path])
+        self.assertEqual(before, self.archive.read_bytes())
+
+    def test_single_stream(self):
+        self.archive = self.base / "sample.gz"
+        self.call("create", format="gzip", sources=[self.file("single.txt", "one")])
+        self.call("extract", dest=str(self.dest))
+        self.assertEqual(next(self.dest.iterdir()).read_text(), "one")
+
+    def test_cannot_add_parent_of_archive(self):
+        self.call("create", format="zip", sources=[self.file("file.txt", "keep")])
+        before = self.archive.read_bytes()
+        with self.assertRaisesRegex(z.ArchiveError, "in itself"):
+            self.call("add", sources=[str(self.base)])
+        self.assertEqual(self.archive.read_bytes(), before)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Omafile helper requires Linux")
+    def test_helper_folder_resolver_and_partial_move(self):
+        handler = runpy.run_path(str(Path(z.__file__).with_name("omafile-helper")))["op_sevenzip"]
+        api = handler.__globals__
+        events = []
+
+        def receive(msg):
+            events.append(msg)
+            if msg["t"] == "conflict":
+                api["op_resolve"](dict(id=msg["id"], seq=msg["seq"],
+                                       action="merge" if msg["folders"] else "skip", applyAll=True))
+
+        def request(action, **fields):
+            events.clear()
+            handler(dict(id=1, path=str(self.archive), action=action, **fields), threading.Event())
+            self.assertEqual([e["t"] for e in events if e["t"] in ("done", "error")], ["done"], events)
+
+        self.file("one/group/a", "original")
+        self.file("two/group/a", "replacement")
+        self.file("two/group/b", "added")
+        with patch.dict(api, {"sevenzip_program": lambda: self.exe, "emit": receive}):
+            request("create", format="zip", sources=[str(self.base/"one/group")])
+            request("add", sources=[str(self.base/"two/group")])
+            self.assertEqual([e["folders"] for e in events if e["t"] == "conflict"], [True, False])
+            self.file("dest/a", "existing")
+            request("move", folder="group", members=["group/a", "group/b"], dest=str(self.dest))
+            self.assertEqual((self.dest/"a").read_text(), "existing")
+            self.assertEqual((self.dest/"b").read_text(), "added")
+            with zipfile.ZipFile(self.archive) as archive:
+                self.assertEqual(archive.read("group/a"), b"original")
+                self.assertNotIn("group/b", archive.namelist())
+
+    def test_tar_dot_prefix(self):
+        self.archive = self.base / "bundle.tar"
+        with tarfile.open(self.archive, "w") as archive:
+            archive.add(self.file("example.txt","nested"), arcname="./notes/example.txt")
+        self.call("extract", folder="notes", members=["notes/example.txt"], dest=str(self.dest))
+        self.assertEqual((self.dest/"example.txt").read_text(), "nested")
+
+    def test_extract_current_folder_and_move_only_delivered_members(self):
+        self.archive = self.base / "tree.zip"
+        self.file("group/keep.txt","untouched")
+        self.file("group/send.txt","send")
+        self.call("create", format="zip", sources=[str(self.base/"group"),self.file("outside.txt","other")])
+        self.call("extract", folder="group", dest=str(self.dest))
+        self.assertEqual({p.name for p in self.dest.iterdir()}, {"keep.txt","send.txt"})
+        (self.dest/"send.txt").unlink()
+        def skip_existing(paths,dest):
+            for path in paths:
+                if not (dest/path.name).exists():
+                    shutil.move(str(path), dest)
+            return {"skipped":1}
+        z.process(self.exe, dict(action="move", path=str(self.archive), folder="group", dest=str(self.dest),
+                               members=["group/keep.txt","group/send.txt"]), threading.Event(), None, skip_existing)
+        self.assertEqual({r["path"] for r in self.call("list")["rows"]}, {"group","outside.txt"})
+        self.assertEqual([r["path"] for r in self.call("list", folder="group")["rows"]], ["group/keep.txt"])
+
+    def test_header_detection_and_encrypted_copy(self):
+        self.archive = self.base / "extensionless"
+        self.call("create", format="7z", sources=[self.file("protected.txt","important")],
+                  password="test-only", hideNames=True, solid="on", dictionary="1m")
+        self.assertTrue(self.call("identify")["readable"])
+        self.assertTrue(self.call("list", password="test-only")["protected"])
+        self.call("extract", password="test-only", dest=str(self.dest))
+        self.assertEqual((self.dest / "protected.txt").read_text(), "important")
+        self.archive = Path(self.file("ordinary.zip","plain text, not an archive"))
+        self.assertFalse(self.call("identify")["readable"])
+
+    def test_pages_search_and_cache_invalidation(self):
+        with zipfile.ZipFile(self.archive, "w") as archive:
+            for i in range(z.PAGE_SIZE+5):
+                archive.writestr("nested/file-%03d" % i, b"")
+        with patch.object(z, "listing", wraps=z.listing) as scan:
+            first = self.call("list", query="FILE")
+            second = self.call("list", folder="nested", page=1)
+            self.assertEqual(scan.call_count, 1)
+            self.assertEqual(first["pages"], 2)
+            self.assertEqual(len(first["rows"]), z.PAGE_SIZE)
+            self.assertEqual(len(second["rows"]), 5)
+            self.assertNotIn(second["rows"][0]["path"], [r["path"] for r in first["rows"]])
+            with zipfile.ZipFile(self.archive, "a") as archive:
+                archive.writestr("more.txt", b"")
+            self.assertEqual(self.call("list", query="more")["total"], 1)
+            self.assertEqual(scan.call_count, 2)
+            z.release(str(self.archive))
+            self.call("list")
+            self.assertEqual(scan.call_count, 3)
