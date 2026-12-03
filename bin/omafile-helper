@@ -5422,6 +5422,8 @@ def handle_line(raw):
         send_error(req["id"], "EAGAIN", "the helper is too busy, try again")
 
 def main():
+    cache = os.environ.get("XDG_CACHE_HOME", "")
+    sys.pycache_prefix = os.path.join(cache if os.path.isabs(cache) else os.path.join(HOME, ".cache"), "omafile", "pycache")
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="strict")
     except AttributeError:
