@@ -473,6 +473,10 @@ program name. `found` says, for each of up to 64 `names`, whether that program e
 name is looked up on the helper's `PATH`, an absolute or `~/` path must be an executable regular
 file, and anything else is not found. Nothing is run. Errors: `EINVAL` for a bad `names`.
 
+### recent, forgetrecent
+
+`recent` lists local files and folders from XDG's `recently-used.xbel`. Send `{"id":1,"op":"forgetrecent","paths":["/home/me/notes"]}` to forget exact paths, or `{"id":1,"op":"forgetrecent","all":true}` for all local entries, including those outside the displayed list. Neither request changes the files or non-local history. The reply includes the number of bookmarks removed.
+
 ### bookmarks, setbookmarks
 
 ```

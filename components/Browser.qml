@@ -388,7 +388,7 @@ Item {
     cut: true, paste: true, rename: true, trash: true, delete: true, restore: true, emptytrash: true,
     extract: true, compress: true, transcode: true, edittext: true, duplicates: true, properties: true, newfile: true, newlink: true, terminal: true, agent: true,
     openwith: true, editor: true, undo: true, redo: true, drop: true, transfer: true,
-    "place:emptytrash": true, "place:properties": true
+    "place:emptytrash": true, "place:clearrecent": true, "place:properties": true
   })
 
   function pickAllows(action) {
@@ -1021,6 +1021,20 @@ Item {
     dialogPayload = null
     confirm.opened = true
   }
+  function askClearRecent() {
+    if (picking || !service) return
+    confirmAction = "clearrecent"
+    confirm.message = "Clear all local files and folders from Recent? The files and folders will stay on disk."
+    confirm.confirmText = "Clear Recent"
+    dialogPayload = null
+    confirm.opened = true
+  }
+  function forgetRecent(paths) {
+    if (picking || !service || (paths !== null && !paths.length)) return
+    service.forgetRecent(paths, function () {
+      root.statusText = paths === null ? "Recent cleared" : "Removed from Recent"
+    }, function (m) { root.statusText = m.message || "Could not update Recent" })
+  }
   function performEmptyTrash() {
     if (!service) return
     service.emptyTrash(function () {
@@ -1622,6 +1636,8 @@ Item {
     if (row.trash === true)
       extra.push({ key: "place:emptytrash", label: "Empty trash", glyph: Icons.actionGlyph("delete"),
         disabled: !service || service.trashCount <= 0 })
+    if (row.path === "recent:")
+      extra.push({ key: "place:clearrecent", label: "Clear All Recent", glyph: Icons.actionGlyph("close") })
     if (extra.length > 0) {
       items.push({ key: "sep-place1", label: "", glyph: "" })
       items = items.concat(extra)
@@ -1668,6 +1684,7 @@ Item {
     else if (action === "eject") unmountDriveRow(row, true)
     else if (action === "hidedrive") service.toggleHiddenDrive(String(row.hideKey || ""))
     else if (action === "emptytrash") askEmptyTrash()
+    else if (action === "clearrecent" && path === "recent:") askClearRecent()
     else if (action === "copypath") {
       service.copyToClipboardText(path)
       statusText = "Path copied"
@@ -2929,7 +2946,12 @@ Item {
               id: trashBarA
               objectName: "trashBarA"
               width: parent.width
-              visible: root.paneInTrash(paneA)
+              recentPane: !root.picking && paneA.virtualView ? paneA : null
+              visible: !!recentPane || root.paneInTrash(paneA)
+              onForgetRequested: function (all) {
+                root.activeSide = 0
+                if (all) root.askClearRecent(); else root.forgetRecent(paneA.selectedPaths())
+              }
               service: root.service
               onEmptyRequested: {
                 root.activeSide = 0
@@ -2993,7 +3015,12 @@ Item {
               id: trashBarB
               objectName: "trashBarB"
               width: parent.width
-              visible: root.paneInTrash(paneB)
+              recentPane: !root.picking && paneB.virtualView ? paneB : null
+              visible: !!recentPane || root.paneInTrash(paneB)
+              onForgetRequested: function (all) {
+                root.activeSide = 1
+                if (all) root.askClearRecent(); else root.forgetRecent(paneB.selectedPaths())
+              }
               service: root.service
               onEmptyRequested: {
                 root.activeSide = 1
@@ -4904,6 +4931,7 @@ Item {
         root.dialogPayload = null
         root.confirmAction = ""
         if (action === "emptytrash") root.performEmptyTrash()
+        else if (action === "clearrecent") root.forgetRecent(null)
         else if (targets && action === "trash") root.performTrash(targets)
         else if (targets && action === "pickreplace") root.completePick(targets)
         else if (targets && action === "openmany") root.openEntries(targets)
