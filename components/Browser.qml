@@ -1093,7 +1093,6 @@ Item {
 
   function extractArchives(entries) {
     if (!service || entries.length === 0 || !pickAllows("extract")) return
-    if (archiveTools.optedIn) { archiveTools.extractHere(entries); return }
     var p = activePane()
     var pending = entries.length
     var failed = 0

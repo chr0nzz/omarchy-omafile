@@ -117,7 +117,7 @@ To make an archive, select files or folders, right click and choose **Compressâ€
 
 For more control, install the Arch `7zip` package and enable **7-Zip archive tools** in Settings under Browsing. Right click a selection for **7z-ex** (extract), **7z-co** (compress) or **7z-vi** (view). View browses member names and metadata without extracting anything. Use **ripgrep** to find names below the current folder, Ctrl or Shift to select members, and **Copy out** or **Move out** to send them to a folder. Paste asks before adding clipboard files. Protected and multipart archives are read-only. Leave compression options at Default to use 7-Zip's own settings.
 
-Extraction asks for the destination, password and CPU threads before it starts. Zero lets 7-Zip choose. For a recoverable warning, choose **Continue**, **Continue for all** (this job), or **Cancel**. Unreadable files are skipped.
+**Extract here** and **Compressâ€¦** keep their standard behavior. The separate **7z-ex** action asks for the destination, password and CPU threads before it starts. Zero lets 7-Zip choose. For a recoverable warning, choose **Continue**, **Continue for all** (this job), or **Cancel**. Unreadable files are skipped.
 
 Extracting a whole `.tar.gz` opens both layers. In the viewer, **Copy out** keeps the selected TAR or ZIP member intact; **Open inside** or double-click browses it. The up arrow returns to the wrapper. **Move out** updates writable layers back to the original archive after delivery. Scratch files stay beside the archive or extraction destination.
 

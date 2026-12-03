@@ -55,12 +55,11 @@ C.Popup {
   readonly property bool warningOpen: !!collision && collision.t === "archiveWarning"
   readonly property string selectedMember: count === 1 ? Object.keys(chosen)[0].slice(1) : ""
   readonly property bool canOpenInside: !!selectedMember && filtered.some(r => r.path === selectedMember && !r.folder && !r.special)
-  property bool extractHere: false
   readonly property bool extracting: mode === "extract" || pendingAction === "copy" || pendingAction === "move"
 
-  function start(which, targets, here) {
+  function start(which, targets) {
     if (job) return
-    dropLayers(); logText = ""; extractHere = !!here; extractThreads.value = 0
+    dropLayers(); logText = ""; extractThreads.value = 0
     mode = which; sources = targets.map(t => t.path); folder = ""; kind = ""; page = 0; pages = 1; total = 0; filtered = []
     chosen = ({}); anchorIndex = -1; collision = null; pendingAction = ""; incoming = []; search.text = ""
     path = targets[0].path; destination.text = Model.dirname(path); message = ""; details = ""
@@ -167,7 +166,7 @@ C.Popup {
     })
   }
   function transfer(move) {
-    const fields = { dest: destination.text, threads: extractThreads.value, extractHere: extractHere }
+    const fields = { dest: destination.text, threads: extractThreads.value }
     if (mode !== "extract") fields.members = Object.keys(chosen).map(k => k.slice(1))
     request(move ? "move" : "extract", fields, m => {
       browser.activePane().refresh()
