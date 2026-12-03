@@ -64,13 +64,13 @@ def copy_snapshot(name, parent_fd, expected, target, event):
     os.utime(target, ns=(expected.st_atime_ns, expected.st_mtime_ns))
 
 
-def run(exe, args, event, cwd=None, consume=None, limit=32 << 20, header_only=False, password="", recover=None, diagnostic=None):
+def run(exe, args, event, cwd=None, consume=None, limit=32 << 20, header_only=False, password="", recover=None, diagnostic=None, stdin=None, stdout=None):
     checked(event)
     secret = password.encode("utf-8")
     if len(secret) > 1024 or any(c in secret for c in (0, 10, 13)):
         raise ArchiveError("Invalid archive password")
-    with subprocess.Popen([exe, *args], cwd=cwd, stdin=subprocess.PIPE if secret else subprocess.DEVNULL,
-                          stdout=subprocess.DEVNULL if args[0] == "x" else subprocess.PIPE,
+    with subprocess.Popen([exe, *args], cwd=cwd, stdin=stdin if stdin is not None else subprocess.PIPE if secret else subprocess.DEVNULL,
+                          stdout=stdout if stdout is not None else subprocess.DEVNULL if args[0] == "x" else subprocess.PIPE,
                           stderr=subprocess.PIPE, env={k: v for k,v in dict(PATH=os.defpath, LC_ALL="C.UTF-8",
                           SYSTEMROOT=os.environ.get("SYSTEMROOT"), TZ=os.environ.get("TZ")).items() if v}) as proc:
         out, err, overflow, identified = bytearray(), bytearray(), threading.Event(), threading.Event()
@@ -144,7 +144,7 @@ def run(exe, args, event, cwd=None, consume=None, limit=32 << 20, header_only=Fa
 def formats(exe, event):
     readable, writable = set(), {}
     for line in run(exe, ["i", "-sccUTF-8"], event).splitlines():
-        match = re.match(r"^\s*(?:\d+\s+)?([\w.+-]{12,})(?:\s+[.a-z0-9]{5})?\s{2,}(\S+)\s+(.+)", line)
+        match = re.match(r"^\s*(?:\d+\s+)?([\w.+-]{12,})(?: [.a-z0-9]{5})?\s{2,}(\S+)\s+(.+)", line)
         if not match:
             continue
         flags, kind, tail = match.groups()
@@ -158,7 +158,7 @@ def formats(exe, event):
         readable.update(extensions)
         if flags.startswith("C") and extensions and kind.lower() != "hash":
             writable[kind.lower()] = extensions[0]
-    return dict(extensions=sorted(readable), formats=writable)
+    return dict(extensions=sorted(readable), formats=writable, streams=sorted(writable.keys() & STREAM_TYPES))
 
 
 STREAM_TYPES = {"gzip", "bzip2", "xz", "zstd", "lzma", "lzip"}
@@ -169,6 +169,24 @@ class ArchiveDirectory(dict):
     filtered = False
     ambiguous = False
     damaged = False
+
+
+def special_entry(rec, mode, tar):
+    if mode and mode[1] in "lbcps":
+        return {"l": "symbolic link", "b": "block device", "c": "character device", "p": "FIFO", "s": "socket"}[mode[1]]
+    if tar:
+        flag = rec.get("Characteristics", "").partition(" ")[0]
+        reason = {"1": "hard link", "2": "symbolic link", "3": "character device", "4": "block device", "6": "FIFO"}.get(flag)
+        if reason:
+            return reason
+    for field in ("Symbolic Link", "Hard Link", "Alternate Stream", "Anti"):
+        if rec.get(field, "") not in ("", "-"):
+            return field.lower()
+    for key in ("Device Major", "Device Minor"):
+        number = rec.get(key)
+        if number not in (None, "", "-", "0") and not re.fullmatch(r"(?:0[xX])?0+", number):
+            return "device"
+    return ""
 
 
 def listing(exe, path, event, password="", large=False, warn=None):
@@ -203,8 +221,10 @@ def listing(exe, path, event, password="", large=False, warn=None):
                 if rec:
                     record(rec)
                     rec = {}
-            elif not re.fullmatch(r"(?:Warnings|Errors): \d+", line):
+            else:
                 key, eq, val = line.partition(" = ")
+                if not eq and re.fullmatch(r"(?:Warnings|Errors): \d+", line):
+                    continue
                 if not eq or key in rec:
                     raise ArchiveError("Ambiguous multiline archive metadata")
                 rec[key] = val
@@ -236,25 +256,28 @@ def listing(exe, path, event, password="", large=False, warn=None):
             notices[str(e)] = True
             rows.filtered = True
             return
-        special = any(rec.get(k, "") not in ("", "-") for k in ("Symbolic Link", "Hard Link", "Alternate Stream", "Anti", "Device Major", "Device Minor")) or bool(re.search(r"(?:^| )[lbcps][rwxStTs-]{9}", attrs + " " + rec.get("Mode","")))
+        mode = re.search(r"(?:^| )([-0dlbcps])([rwxStTs-]{9})(?:$| )", attrs + " " + rec.get("Mode", ""))
+        reason = special_entry(rec, mode, "Type = tar" in header)
         if name in rows:
             if warn is None:
                 raise ArchiveError("Archive contains duplicate member names")
             notices["Duplicate member, keeping the first: " + name] = True
             rows.ambiguous = True
-            if special or rows[name]["folder"] != directory:
+            if reason or rows[name]["folder"] != directory:
                 rows[name]["special"] = True
+                rows[name]["skipReason"] = "conflicting member types"
             return
-        rows[name] = dict(folder=directory, special=special, encrypted=rec.get("Encrypted") == "+")
+        rows[name] = dict(folder=directory, special=bool(reason), encrypted=rec.get("Encrypted") == "+")
+        if reason:
+            rows[name]["skipReason"] = reason
         if rows.damaged:
             rows[name].update(crc=rec.get("CRC", ""), size=int(rec["Size"]) if rec.get("Size") else None)
         if not large:
             rows[name].update(path=name, size=int(rec["Size"]) if rec.get("Size") else None,
                               packed=rec.get("Packed Size", ""), modified=rec.get("Modified", ""),
                               method=rec.get("Method", ""), crc=rec.get("CRC", ""))
-            unix_mode = re.search(r"(?:^| )[-0dlbcps]([rwxStTs-]{9})(?:$| )", attrs + " " + rec.get("Mode",""))
-            if unix_mode:
-                rows[name]["permissions"] = sum(1 << (8-i) for i,c in enumerate(unix_mode[1]) if c not in "-ST")
+            if mode:
+                rows[name]["permissions"] = sum(1 << (8-i) for i,c in enumerate(mode[2]) if c not in "-ST")
         if name != stored:
             rows[name]["stored"] = stored
     def recover(code, message):
@@ -275,16 +298,20 @@ def listing(exe, path, event, password="", large=False, warn=None):
     if not kind:
         raise ArchiveError("7-Zip did not return an archive type")
     for name in tuple(rows):
-        parts = name.split("/")
-        for i in range(1, len(parts)):
-            parent = "/".join(parts[:i])
-            row = rows.setdefault(parent, dict(path=parent, folder=True, implicit=True))
+        for parent in parents(name):
+            if parent in rows:
+                break
+            rows[parent] = dict(path=parent, folder=True, implicit=True)
             if not large and len(rows) > 100000:
                 raise ArchiveError("Too many archive members to browse or edit")
-            if not row["folder"] or row.get("special"):
-                if warn is None:
-                    raise ArchiveError("Conflicting directory entries in archive")
-                rows[name]["special"] = row["special"] = True
+    for name in sorted(rows, key=lambda n: n.count("/")):
+        parent = rows.get(name.rpartition("/")[0])
+        if parent and (not parent["folder"] or parent.get("special")):
+            if warn is None:
+                raise ArchiveError("Conflicting directory entries in archive")
+            parent["special"] = True
+            parent.setdefault("skipReason", "conflicting member types")
+            rows[name].update(special=True, skipReason="unsafe parent directory")
     if stamp(path) != before:
         raise ArchiveError("Archive changed while reading; reopen it")
     multipart = bool(re.search(r"^(?:Volumes = (?!1$)\d+|Multi-Volume = \+)$", header, re.M))
@@ -342,6 +369,8 @@ def selected(rows, names, prefix):
     roots = set(names)
     if not roots or not roots <= rows.keys() or any(prefix and not n.startswith(prefix + "/") for n in roots):
         raise ArchiveError("Select members in the current archive folder")
+    if all(not rows[n]["folder"] for n in roots):
+        return list(dict.fromkeys(names))
     return [n for n in rows if n in roots or any(p in roots for p in parents(n))]
 
 
@@ -371,7 +400,7 @@ def unpack(exe, source, rows, names, root, event, threads, password, warn=None):
     root.mkdir()
     if not names:
         return set()
-    skipped = {n for n in names if rows[n].get("special")}
+    skipped = {n: rows[n]["skipReason"] for n in names if rows[n].get("special")}
     with tempfile.NamedTemporaryFile(prefix="Case-", dir=root.parent) as probe:
         insensitive = Path(probe.name).with_name(Path(probe.name).name.swapcase()).exists()
     if insensitive:
@@ -379,10 +408,13 @@ def unpack(exe, source, rows, names, root, event, threads, password, warn=None):
         for n in sorted(names):
             for part in (*reversed(tuple(parents(n))), n):
                 if spelling.setdefault(part.casefold(), part) != part:
-                    skipped.add(n)
+                    skipped.setdefault(n, "conflicting spelling")
                     break
     if skipped:
-        message = "Skipping link, special file or conflicting spelling: " + sample_names(skipped)
+        groups = {}
+        for n, reason in skipped.items():
+            groups.setdefault(reason, []).append(n)
+        message = "\n".join("Skipping %s (%d): %s" % (reason, len(group), sample_names(group)) for reason, group in groups.items())
         if not warn:
             raise ArchiveError(message)
         warn(message)
@@ -392,15 +424,18 @@ def unpack(exe, source, rows, names, root, event, threads, password, warn=None):
     filtered = skipped or getattr(rows, "filtered", False)
     subset = bool(filtered) or len(names) != len(rows)
     expected = set(names)
-    for name in names:
-        if subset:
+    if subset:
+        for name in names:
             expected.update(parents(name))
     args = ["x", "-y", "-aos", "-bb0", "-bso0", "-bsp0", "-spd", "-ssc", "-sccUTF-8", "-scsUTF-8", threads, "-o" + str(root), str(source)]
     if subset:
         selectors = root.with_suffix(".members")
+        chosen_dirs = {n for n in names if rows[n]["folder"] and not rows[n].get("implicit") and "stored" not in rows[n]} if not filtered else set()
         with selectors.open("x", encoding="utf-8", newline="\n") as f:
             for name in names:
-                if not rows[name].get("implicit") and not (filtered and rows[name]["folder"]):
+                if rows[name].get("implicit") or (filtered and rows[name]["folder"]):
+                    continue
+                if "stored" in rows[name] or not any(p in chosen_dirs for p in parents(name)):
                     f.write(rows[name].get("stored", name) + "\n")
         args.append("@" + str(selectors))
     if skipped:
@@ -535,6 +570,30 @@ def edit(exe, path, version, kind, event, update):
             raise ArchiveError("Archive changed; original left untouched")
 
 
+def compress_tar(exe, stage, output, inner_name, codec, req, event):
+    options = opts(codec, req)
+    read_fd, write_fd = os.pipe()
+    errors = []
+    def tar():
+        try:
+            with os.fdopen(write_fd, "wb") as sink:
+                run(exe, ["a", "-ttar", "-so", "-spd", "-ssc", "--", str(output.parent / "input.tar"), "."],
+                    event, cwd=stage, stdout=sink)
+        except Exception as exc:
+            errors.append(exc)
+    producer = threading.Thread(target=tar)
+    with os.fdopen(read_fd, "rb") as source:
+        producer.start()
+        try:
+            run(exe, ["a", "-sae", "-si" + inner_name, *options, "-w" + str(output.parent), "--", str(output)],
+                event, stdin=source)
+        finally:
+            source.close()
+            producer.join()
+    if errors:
+        raise errors[0]
+
+
 def remove_members(exe, working, names, event, rows):
     if not names:
         return
@@ -555,9 +614,8 @@ def release(path):
             _directory = None
 
 
-def directory_page(exe, path, req, event, warn):
+def root_index(exe, path, password, event, warn):
     global _directory
-    password = req.get("password", "")
     before = stamp(path)
     with _cache_lock:
         index = _directory[1] if not password and _directory and _directory[0] == path and _directory[1][2] == before else None
@@ -570,6 +628,12 @@ def directory_page(exe, path, req, event, warn):
         if not notices and not password and not index[4] and len(index[1]) <= 20000:
             with _cache_lock:
                 _directory = (path, index)
+    return index
+
+
+def directory_page(exe, path, req, event, warn, layer):
+    password = req.get("password", "")
+    index = read_index(exe, path, event, password, False, warn, layer) if layer else root_index(exe, path, password, event, warn)
     kind, rows, _, multi, protected = index
     folder = member(req["folder"]) if req.get("folder") else ""
     if folder and not rows.get(folder, {}).get("folder"):
@@ -609,7 +673,24 @@ def process(exe, req, event, conflict, deliver, confirm=None):
     return result
 
 
-def process_at(exe, req, event, conflict, deliver, warn, original):
+def read_index(exe, path, event, password, large, warn, layer):
+    if layer is None or password:
+        return listing(exe, path, event, password, large=large, warn=warn)
+    index = layer.index
+    if index is not None and index[2] == stamp(path):
+        return index
+    if large:
+        return listing(exe, path, event, large=True, warn=warn)
+    notices = []
+    index = listing(exe, path, event, warn=notices.append)
+    for message in notices:
+        warn(message)
+    if not notices and not index[4] and not index[1].damaged:
+        layer.index = index
+    return index
+
+
+def process_at(exe, req, event, conflict, deliver, warn, original, layer=None):
     action = req["action"]
     if action == "probe":
         return formats(exe, event)
@@ -617,7 +698,7 @@ def process_at(exe, req, event, conflict, deliver, warn, original):
     if not path.is_absolute():
         raise ArchiveError("Choose an absolute archive path")
     if action == "list":
-        return directory_page(exe, path, req, event, warn)
+        return directory_page(exe, path, req, event, warn, layer)
     if action == "identify":
         stamp(path)
         try:
@@ -632,9 +713,13 @@ def process_at(exe, req, event, conflict, deliver, warn, original):
         if os.path.lexists(path):
             raise ArchiveError("An archive with this name already exists")
     else:
-        kind, rows, version, multi, protected = listing(exe, path, event, req.get("password", ""), large=action in ("extract", "move"), warn=warn if action in ("list", "extract", "move") else None)
+        kind, rows, version, multi, protected = read_index(exe, path, event, req.get("password", ""), action in ("extract", "move"), warn if action in ("list", "extract", "move") else None, layer)
     writing = action in ("create", "add", "move")
-    if writing and (multi or kind not in formats(exe, event)["formats"]):
+    writable = formats(exe, event)["formats"] if writing else {}
+    codec = req.get("compression", "")
+    if codec and (not create or kind != "tar" or codec not in STREAM_TYPES or codec not in writable):
+        raise ArchiveError("Choose a writable TAR compression format")
+    if writing and (multi or kind not in writable):
         raise ArchiveError("This archive format is read-only")
     if writing and protected:
         raise ArchiveError("Protected archives are read-only; extract or copy members instead")
@@ -644,6 +729,9 @@ def process_at(exe, req, event, conflict, deliver, warn, original):
     if prefix and not rows.get(prefix, {}).get("folder"):
         raise ArchiveError("Archive folder no longer exists")
     if action in ("extract", "move"):
+        tar_mode = req.get("tarMode", "contents")
+        if tar_mode not in ("file", "contents"):
+            raise ArchiveError("Choose the TAR file or its contents")
         dest = Path(req["dest"])
         if not dest.is_absolute() or not dest.is_dir():
             raise ArchiveError("Choose an existing destination folder")
@@ -657,7 +745,7 @@ def process_at(exe, req, event, conflict, deliver, warn, original):
             stage = work / "files"
             extracted = unpack(exe, path, rows, names, stage, event, threads, password, warn)
             complete = not (rows.filtered or rows.ambiguous or rows.damaged) and all(n in extracted for n in names)
-            if action == "extract" and req.get("members") is None and not prefix and kind in STREAM_TYPES:
+            if action == "extract" and tar_mode == "contents" and req.get("members") is None and not prefix and kind in STREAM_TYPES:
                 payloads = [stage / n for n in extracted if not rows[n]["folder"]]
                 if len(payloads) == 1 and wrapped_tar(path, payloads[0]):
                     payload = payloads[0]
@@ -698,7 +786,7 @@ def process_at(exe, req, event, conflict, deliver, warn, original):
     sources = [Path(s) for s in req.get("sources", [])]
     if not sources or any(not s.is_absolute() for s in sources):
         raise ArchiveError("Choose files or folders to add")
-    if kind in ("gzip", "bzip2", "xz") and (len(sources) != 1 or not sources[0].is_file()):
+    if kind in STREAM_TYPES and (len(sources) != 1 or not sources[0].is_file()):
         raise ArchiveError("This format stores one file; choose 7z, zip or tar for a folder")
     exists = dict((n, r["folder"]) for n, r in rows.items())
     removed, skipped = set(), 0
@@ -764,6 +852,10 @@ def process_at(exe, req, event, conflict, deliver, warn, original):
         if not any(stage.iterdir()):
             return dict(skipped=skipped)
         def write(w):
+            if codec:
+                inner = path.stem if path.stem.lower().endswith(".tar") else path.stem + ".tar"
+                compress_tar(exe, stage, w, member(inner), codec, req, event)
+                return
             remove_members(exe, w, [n for n in removed if not rows[n].get("implicit") and not any(p in removed and not rows[p].get("implicit") for p in parents(n))], event, rows)
             options = opts(kind, req) if create else ["-t" + kind]
             run(exe, ["a", "-w" + str(w.parent), *options, "-spd", "-ssc", "--", str(w), "."], event, cwd=stage,

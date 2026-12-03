@@ -7,6 +7,7 @@ Loader {
   readonly property bool optedIn: !!service && browser.boolSetting("sevenZipEnabled", false)
   readonly property bool available: optedIn && Object.keys(formats).length > 0
   property var formats: ({})
+  property var streams: []
   property string error: ""
   property string readable: ""
   property int probe: 0
@@ -18,6 +19,7 @@ Loader {
     parent: tools.browser
     browser: tools.browser
     formats: tools.formats
+    streamFormats: tools.streams
     onClosed: Qt.callLater(function () { if (tools.item && !tools.item.opened) tools.active = false })
   }
   Component.onCompleted: Qt.callLater(checkPackage)
@@ -33,12 +35,12 @@ Loader {
   }
   function checkPackage() {
     if (probe && service) service.cancel(probe)
-    probe = 0; formats = ({}); error = ""
+    probe = 0; formats = ({}); streams = []; error = ""
     if (!optedIn) { active = false; checkEntry(); return }
     probe = service.request({op: "sevenzip", action: "probe"}, {
       onDone: m => {
         if (m.id !== probe) return
-        probe = 0; formats = m.formats; browser.refreshEntryMenu(); checkEntry()
+        probe = 0; formats = m.formats; streams = m.streams || []; browser.refreshEntryMenu(); checkEntry()
       },
       onError: m => { if (m.id === probe) { probe = 0; error = m.message } }
     })

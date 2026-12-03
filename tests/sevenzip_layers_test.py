@@ -1,5 +1,7 @@
+import bz2
 import gzip
 import io
+import lzma
 import os
 import shutil
 import subprocess
@@ -10,6 +12,7 @@ import threading
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 import sevenzip as z
@@ -52,6 +55,83 @@ class ArchiveLayers(unittest.TestCase):
                 item.linkname = "one"
                 tar.addfile(item)
         self.archive.write_bytes(gzip.compress(buf.getvalue()))
+
+    def test_omafile_pax_tar_layer_choice_and_nested_copy(self):
+        tar = shutil.which("bsdtar") or shutil.which("tar")
+        if not tar or b"bsdtar" not in subprocess.check_output([tar, "--version"]):
+            self.skipTest("libarchive bsdtar required")
+        root = self.base / "mm-tools-expansion"
+        deep = root / ".git" / "refs" / "heads"
+        deep.mkdir(parents=True)
+        (deep / "main").write_bytes(b"revision")
+        (deep / "empty").mkdir()
+        with self.archive.open("wb") as out:
+            subprocess.run([tar, "-c", "--format", "paxr", "-z", "-f", "-", "--null", "-T", "-"],
+                           cwd=self.base, input=os.fsencode(root.name) + b"\0", stdout=out, check=True)
+        raw_tar = gzip.decompress(self.archive.read_bytes())
+        with self.archive.open("ab") as out:
+            out.write(b"surplus" * 100)
+        self.request("extract", tarMode="file")
+        self.assertEqual((self.dest / "bundle.tar").read_bytes(), raw_tar)
+        self.assertEqual(len(list(self.dest.iterdir())), 1)
+        result = self.request("extract", tarMode="contents")
+        self.assertFalse(result.get("nothingExtracted"))
+        self.assertEqual((self.dest / deep.relative_to(self.base) / "main").read_bytes(), b"revision")
+        self.assertTrue(any("after the end" in w for w in self.notices))
+        self.assertFalse(any("Skipping" in w for w in self.notices), self.notices)
+        token = self.request("openInside", member="bundle.tar")["nested"]
+        try:
+            with patch.object(z, "listing", wraps=z.listing) as read:
+                self.request("list", nested=token, folder="mm-tools-expansion/.git/refs")
+                self.request("extract", nested=token, members=["mm-tools-expansion/.git/refs/heads"], folder="mm-tools-expansion/.git/refs")
+                self.assertEqual(read.call_count, 1)
+            self.assertEqual((self.dest / "heads/main").read_bytes(), b"revision")
+            self.assertTrue((self.dest / "heads/empty").is_dir())
+        finally:
+            self.request("closeInside", nested=token)
+        self.assertFalse(list(self.base.glob(".omafile-*")))
+
+    def test_zero_numbered_devices_and_fifo_remain_excluded(self):
+        self.archive = self.base / "devices.tar"
+        with tarfile.open(self.archive, "w") as tar:
+            tar.addfile(tarfile.TarInfo("normal"))
+            for name, kind in (("char", tarfile.CHRTYPE), ("block", tarfile.BLKTYPE), ("pipe", tarfile.FIFOTYPE)):
+                item = tarfile.TarInfo(name)
+                item.type = kind
+                tar.addfile(item)
+        self.request("extract")
+        self.assertEqual([p.name for p in self.dest.iterdir()], ["normal"])
+        for reason in ("character device", "block device", "FIFO"):
+            self.assertIn(reason, "\n".join(self.notices))
+
+    def test_create_streams_with_and_without_tar(self):
+        codecs = self.request("probe")
+        stack = self.base / "folder"
+        stack.mkdir()
+        note = stack / "manual.txt"
+        note.write_bytes(b"original text\n")
+        for kind, suffix, decompress in (("gzip", "gz", gzip.decompress), ("xz", "xz", lzma.decompress), ("bzip2", "bz2", bz2.decompress)):
+            with self.subTest(kind=kind):
+                self.assertIn(kind, codecs["streams"])
+                self.assertEqual(codecs["formats"][kind], suffix)
+                self.archive = self.base / ("manual.txt." + suffix)
+                self.request("create", sources=[str(note)], format=kind, threads=2)
+                self.assertEqual(decompress(self.archive.read_bytes()), note.read_bytes())
+                self.archive = self.base / ("backup.tar." + suffix)
+                self.request("create", sources=[str(stack)], format="tar", compression=kind, level=3, threads=2)
+                raw = decompress(self.archive.read_bytes())
+                with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as tar:
+                    self.assertEqual(tar.extractfile("folder/manual.txt").read(), note.read_bytes())
+                self.request("extract", tarMode="file")
+                self.assertEqual((self.dest / "backup.tar").read_bytes(), raw)
+                (self.dest / "backup.tar").unlink()
+        self.archive = self.base / "invalid.gz"
+        with self.assertRaisesRegex(z.ArchiveError, "one file"):
+            self.request("create", sources=[str(stack)], format="gzip")
+        with self.assertRaisesRegex(z.ArchiveError, "TAR compression"):
+            self.request("create", sources=[str(note)], format="tar", compression="zip")
+        self.assertFalse(self.archive.exists())
+        self.assertFalse(list(self.base.glob(".omafile-*")))
 
     def test_native_trailing_payload_diagnostic_and_cancel(self):
         self.bundle(link=True)

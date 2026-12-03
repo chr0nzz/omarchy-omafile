@@ -107,6 +107,6 @@ class NativeExtraction(unittest.TestCase):
             item.type = tarfile.SYMTYPE
             item.linkname = "notes"
             tar.addfile(item)
-        with self.assertRaisesRegex(sevenzip.ArchiveError, "special file"):
+        with self.assertRaisesRegex(sevenzip.ArchiveError, "symbolic link"):
             self.extract(archive)
         self.assertEqual(list(self.dest.iterdir()), [])

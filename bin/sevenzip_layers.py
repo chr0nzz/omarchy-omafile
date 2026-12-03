@@ -22,6 +22,7 @@ class Layer:
     writable: bool
 
     uses: int = 1
+    index: tuple = None
 
 
 _lock = threading.Lock()
@@ -63,7 +64,7 @@ def open_inside(exe, req, event, warn, root, parent):
     source = parent.file if parent else root
     version = z.stamp(root)
     password = req.get("password", "")
-    kind, rows, before, multi, protected = z.listing(exe, source, event, password, large=True, warn=warn)
+    kind, rows, before, multi, protected = z.read_index(exe, source, event, password, True, warn, parent)
     member = z.member(req["member"])
     if member not in rows or rows[member]["folder"] or rows[member].get("special"):
         raise z.ArchiveError("Select a regular archive member to open inside")
@@ -173,6 +174,6 @@ def dispatch(exe, req, event, conflict, deliver, warn):
             if action not in ("list", "extract"):
                 raise z.ArchiveError("Choose Copy out or Move out inside a nested archive")
             req = dict(req, path=str(node.file))
-        return z.process_at(exe, req, event, conflict, deliver, warn, root)
+        return z.process_at(exe, req, event, conflict, deliver, warn, root, node)
     finally:
         release(node)
