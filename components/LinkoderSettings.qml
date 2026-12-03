@@ -64,9 +64,11 @@ Column {
     color: Commons.Color.popups.text
     font.family: Commons.Style.font.family
     font.pixelSize: Commons.Style.font.caption
-    text: "Chromium Browsers can understand 1mil characters in the URL. These are made for sharing small (< ~1mb) files, and/or pretty-viewing markdown."
+    text: "Chromium Browsers can understand 1mil characters in the URL. "
+      + "\nThese are made for sharing small (< ~1mb) files, and/or pretty-viewing markdown."
       + "\nLnKr is a static link previewer, along with MkIt. "
-      + "\nThey are repo-agnostic forks of p2r3's ha.mr (link compressor) and convert.to.it (file converter). Both are static github pages sites. Your own fork's LnKr can be made aware of MkIt's baseURL if choosing to self-host."
+      + "\nThey are repo-agnostic forks of p2r3's ha.mr (link compressor) and convert.to.it (file converter). Both are static github pages sites. "
+      + "\nYour own fork's LnKr can be made aware of MkIt's baseURL if choosing to self-host."
       + "\nThey can be put on any subdomain or site of your own."
       + "\nYou can host them yourself (enable github pages, use CommanderTurtle/ln.kr & CommanderTurtle/mk.it and turn pages on). "
       + "\nOr, use the fork's native static pages (a.shel.sh and app.shel.sh/make)"
