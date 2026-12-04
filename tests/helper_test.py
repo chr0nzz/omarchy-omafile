@@ -18,6 +18,7 @@ import unittest
 import urllib.parse
 import zipfile
 import zlib
+from unittest import mock
 
 HELPER_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "omafile-helper")
 
@@ -396,6 +397,8 @@ class PermissionTests(HelperTestCase):
 FAKE_PKEXEC = """#!/usr/bin/env python3
 import json
 import sys
+import time
+time.sleep(%(delay)s)
 with open(%(log)r, "w") as out:
     out.write("\\n".join(sys.argv[1:]))
 sys.stderr.write(json.loads(%(stderr)r))
@@ -473,20 +476,28 @@ class PrivilegedOwnershipTests(HelperTestCase):
         gid = self.chown_during_a_swap("dir")
         self.assertEqual(self.checked_gids("dir", "dir/one"), [gid, os.getegid()])
 
-    def test_a_folder_swapped_during_the_prompt_does_not_redirect_a_recursive_change(self):
-        gid = self.chown_during_a_swap("dir", recursive=True)
-        self.assertEqual(self.checked_gids("dir", "dir/one", "dir/in", "dir/in/two", "dir/inlink"), [gid] * 5)
+    def test_a_change_that_needs_authentication_is_refused_for_a_whole_tree(self):
+        os.makedirs(self.path("dir", "in"))
+        with open(self.path("dir", "in", "two"), "w") as f:
+            f.write("x")
+        self.fake()
+        msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": self.path("dir"),
+                                 "group": str(os.getegid()), "privileged": True, "recursive": True})
+        self.assertEqual(self.terminal(msgs)["code"], "EINVAL")
+        self.assertFalse(os.path.exists(self.log), "pkexec was never asked")
 
-    def fake(self, code=0, lines=1, stderr=""):
+    def fake(self, code=0, lines=1, stderr="", delay=0, **options):
         self.log = self.path("pkexec-argv")
         script = self.path("fake-pkexec")
         with open(script + ".py", "w") as f:
-            f.write(FAKE_PKEXEC % {"log": self.log, "stderr": json.dumps(stderr), "lines": lines, "code": code})
+            f.write(FAKE_PKEXEC % {"log": self.log, "stderr": json.dumps(stderr), "lines": lines, "code": code,
+                                   "delay": delay})
         with open(script, "w") as f:
             f.write("#!/bin/sh\nexec python3 %s.py \"$@\" < /dev/null\n" % shlex.quote(script))
         os.chmod(script, 0o755)
         self.helper.close()
-        self.helper = Helper(overrides={"programs": {"pkexec": script, "chown": script}})
+        options["programs"] = {"pkexec": script, "chown": script}
+        self.helper = Helper(overrides=options)
 
     def argv(self):
         with open(self.log) as f:
@@ -524,11 +535,29 @@ class PrivilegedOwnershipTests(HelperTestCase):
         self.fake()
         gid = grp.getgrgid(os.getegid()).gr_gid
         msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": target,
-                                 "group": str(gid), "privileged": True, "recursive": True})
+                                 "group": str(gid), "privileged": True})
         self.assertEqual(self.terminal(msgs)["t"], "done")
-        self.assertEqual(self.argv(), [self.path("fake-pkexec"), "-h", "-R", "-c",
+        self.assertEqual(self.argv(), [self.path("fake-pkexec"), "-c",
                                        "--from=%d:%d" % (os.geteuid(), os.getegid()),
-                                       ":%d" % gid, "--", "/proc/self/fd/0/."])
+                                       ":%d" % gid, "--", "/proc/self/fd/0"],
+                         "a folder is changed through its handle like a file, never walked by name")
+
+    def test_a_prompt_left_unanswered_times_out(self):
+        target = self.file("mine.txt")
+        self.fake(delay=30, pkexec_timeout=1)
+        msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": target,
+                                 "owner": str(os.geteuid()), "privileged": True})
+        self.assertEqual(self.terminal(msgs)["code"], "ETIMEDOUT")
+        self.assertFalse(os.path.exists(self.log), "the stopped prompt ran nothing")
+
+    def test_a_change_already_running_as_root_at_the_deadline_reports_its_real_result(self):
+        target = self.file("mine.txt")
+        self.fake(delay=2, pkexec_timeout=1, unstoppable=True)
+        msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": target,
+                                 "owner": str(os.geteuid()), "privileged": True})
+        done = self.terminal(msgs)
+        self.assertEqual(done["t"], "done", "a process that can no longer be stopped is waited for")
+        self.assertEqual(done["changed"], 1)
 
     def test_a_cancelled_authentication_is_reported_as_such(self):
         target = self.file("mine.txt")
@@ -557,11 +586,11 @@ class PrivilegedOwnershipTests(HelperTestCase):
                          "chown: changing ownership of '%s': Read-only file system" % target)
         folder = self.path("folder")
         os.mkdir(folder)
-        self.fake(code=1, stderr="chown: changing ownership of '/proc/self/fd/0/./a': Read-only file system\n", lines=0)
+        self.fake(code=1, stderr="chown: changing ownership of '/proc/self/fd/0': Read-only file system\n", lines=0)
         msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": folder,
-                                 "owner": "1000", "privileged": True, "recursive": True})
+                                 "owner": "1000", "privileged": True})
         self.assertEqual(self.terminal(msgs)["message"],
-                         "chown: changing ownership of '%s/a': Read-only file system" % folder)
+                         "chown: changing ownership of '%s': Read-only file system" % folder)
 
     def test_an_unknown_owner_is_refused_before_any_prompt(self):
         target = self.file("mine.txt")
@@ -2891,6 +2920,23 @@ class TrustedRunTests(unittest.TestCase):
                 grandchild = int(f.read().strip())
             with self.assertRaises(ProcessLookupError):
                 os.kill(grandchild, 0)
+
+    def test_an_elevated_run_that_can_no_longer_be_stopped_is_waited_for(self):
+        helper = self.load_helper()
+        refused = PermissionError(1, "Operation not permitted")
+        with mock.patch("os.killpg", side_effect=refused):
+            result = helper.run_trusted("bash", ["-c", "sleep 2; echo changed"], timeout=1, elevated=True)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "changed\n")
+
+    def test_an_elevated_run_stopped_at_the_deadline_times_out(self):
+        helper = self.load_helper()
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = os.path.join(tmp, "ran")
+            with self.assertRaises(subprocess.TimeoutExpired):
+                helper.run_trusted("bash", ["-c", "sleep 3; touch " + shlex.quote(marker)], timeout=1, elevated=True)
+            time.sleep(3)
+            self.assertFalse(os.path.exists(marker), "nothing ran after the timeout was reported")
 
     def test_a_shadowed_binary_on_path_is_ignored(self):
         helper = self.load_helper()

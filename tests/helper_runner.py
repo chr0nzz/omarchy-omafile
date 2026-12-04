@@ -1,4 +1,5 @@
 import builtins
+import errno
 import importlib.machinery
 import importlib.util
 import json
@@ -29,6 +30,12 @@ def test_program(name):
     return real_program(name)
 
 helper.trusted_program = test_program
+if options.get("pkexec_timeout"):
+    helper.PKEXEC_TIMEOUT = options["pkexec_timeout"]
+if options.get("unstoppable"):
+    def refuse(pgid, sig):
+        raise PermissionError(errno.EPERM, "Operation not permitted")
+    helper.os.killpg = refuse
 if options.get("force_poll"):
     helper.INOTIFY_AVAILABLE = False
 helper.main()

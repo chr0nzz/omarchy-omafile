@@ -1834,7 +1834,6 @@ def lookup_group(name):
 
 PKEXEC_TIMEOUT = 120
 HELD_ITEM = "/proc/self/fd/0"
-HELD_FOLDER = HELD_ITEM + "/."
 
 
 class AuthFailure(Exception):
@@ -1851,20 +1850,16 @@ def chown_spec(uid, gid):
     return ":%d" % gid
 
 
-def privileged_chown(item_fd, path, uid, gid, recursive):
+def privileged_chown(item_fd, path, uid, gid):
     chown = trusted_program("chown")
     st = os.fstat(item_fd)
-    argv = ["-c", "--from=" + chown_spec(st.st_uid, st.st_gid), chown_spec(uid, gid), "--"]
-    if stat.S_ISDIR(st.st_mode):
-        argv = ["-h"] + (["-R"] if recursive else []) + argv + [HELD_FOLDER]
-    else:
-        argv.append(HELD_ITEM)
-    proc = run_trusted("pkexec", [chown] + argv, timeout=PKEXEC_TIMEOUT, stdin_fd=item_fd)
+    argv = [chown, "-c", "--from=" + chown_spec(st.st_uid, st.st_gid), chown_spec(uid, gid), "--", HELD_ITEM]
+    proc = run_trusted("pkexec", argv, timeout=PKEXEC_TIMEOUT, stdin_fd=item_fd, elevated=True)
     if proc.returncode == 126:
         raise AuthFailure("Authentication failed or was cancelled")
     if proc.returncode != 0:
         message = udisks_message(proc.stderr, "the ownership could not be changed")
-        raise OSError(errno.EPERM, message.replace(HELD_FOLDER, path).replace(HELD_ITEM, path))
+        raise OSError(errno.EPERM, message.replace(HELD_ITEM, path))
     return len([line for line in (proc.stdout or "").splitlines() if line.strip()])
 
 
@@ -1880,6 +1875,9 @@ def op_chown(req):
         uid = lookup_owner(owner) if owner is not None else -1
         gid = lookup_group(group) if group is not None else -1
         if req.get("privileged") is True:
+            if req.get("recursive"):
+                send_error(req_id, "EINVAL", "a change that needs authentication applies to this item only", path)
+                return
             def own_folders(st):
                 if not folder_we_control(st):
                     raise OSError(errno.EPERM, "a folder in this path can be changed by others", path)
@@ -1889,7 +1887,7 @@ def op_chown(req):
             finally:
                 os.close(parent_fd)
             try:
-                changed = privileged_chown(item_fd, path, uid, gid, bool(req.get("recursive")))
+                changed = privileged_chown(item_fd, path, uid, gid)
             except FileNotFoundError as e:
                 send_error(req_id, "EUNSUPPORTED", "%s is not installed" % (e.filename or "pkexec"), path)
             except AuthFailure as e:
@@ -3111,7 +3109,23 @@ def kill_process_group(proc):
         pass
 
 
-def run_trusted(name, args, stdin_text=None, timeout=30, limit=MAX_CAPTURE_BYTES, extra_env=None, raw=False, stdin_fd=None):
+def stopped_in_time(proc):
+    if proc.poll() is not None:
+        return False
+    try:
+        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except PermissionError:
+        return False
+    except OSError:
+        pass
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        return False
+    return proc.returncode == -signal.SIGKILL
+
+
+def run_trusted(name, args, stdin_text=None, timeout=30, limit=MAX_CAPTURE_BYTES, extra_env=None, raw=False, stdin_fd=None, elevated=False):
     program = trusted_program(name)
     argv = [program] + list(args)
     env = trusted_env()
@@ -3132,11 +3146,22 @@ def run_trusted(name, args, stdin_text=None, timeout=30, limit=MAX_CAPTURE_BYTES
     buffers = {proc.stdout: captured_out, proc.stderr: captured_err}
     open_readers = [proc.stdout, proc.stderr]
     deadline = time.monotonic() + timeout
+
+    def time_left():
+        nonlocal deadline
+        if deadline is None:
+            return 0.5
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            return remaining
+        if elevated and not stopped_in_time(proc):
+            deadline = None
+            return 0.5
+        raise subprocess.TimeoutExpired(argv, timeout)
+
     try:
         while open_readers or pending:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise subprocess.TimeoutExpired(argv, timeout)
+            remaining = time_left()
             writers = [proc.stdin] if pending and proc.stdin else []
             readable, writable, _ = select.select(
                 open_readers, writers, [], min(remaining, 0.5))
@@ -3160,10 +3185,13 @@ def run_trusted(name, args, stdin_text=None, timeout=30, limit=MAX_CAPTURE_BYTES
                 buffer = buffers[stream]
                 if len(buffer) < limit:
                     buffer.extend(chunk[:limit - len(buffer)])
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise subprocess.TimeoutExpired(argv, timeout)
-        proc.wait(timeout=remaining)
+        while True:
+            remaining = time_left()
+            try:
+                proc.wait(timeout=None if deadline is None else remaining)
+                break
+            except subprocess.TimeoutExpired:
+                continue
     except BaseException:
         kill_process_group(proc)
         raise
