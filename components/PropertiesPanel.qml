@@ -327,7 +327,7 @@ Column {
         return
       }
       service.changeOwner(path, ownerDirty ? editOwner : "", groupDirty ? editGroup : "",
-        tree, privileged, finish, ownerFailed)
+        tree, privileged, privileged && info && info.pin ? String(info.pin) : "", finish, ownerFailed)
     }
     if (modeDirty) {
       var change = Model.modeChange(originalBits, editBits)

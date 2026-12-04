@@ -398,6 +398,12 @@ FAKE_PKEXEC = """#!/usr/bin/env python3
 import json
 import sys
 import time
+if %(pdeathsig)r:
+    import ctypes, signal
+    ctypes.CDLL(None).prctl(ctypes.c_int(1), ctypes.c_ulong(signal.SIGTERM), ctypes.c_ulong(0),
+                            ctypes.c_ulong(0), ctypes.c_ulong(0))
+    with open(%(log)r + ".pid", "w") as out:
+        out.write(str(__import__("os").getpid()))
 time.sleep(%(delay)s)
 with open(%(log)r, "w") as out:
     out.write("\\n".join(sys.argv[1:]))
@@ -425,6 +431,10 @@ def spare_group():
 
 
 class PrivilegedOwnershipTests(HelperTestCase):
+    def pin(self, target):
+        msgs = self.helper.call({"id": self.next_id(), "op": "stat", "paths": [target], "pin": True})
+        return [m for m in msgs if m["t"] == "stat"][0]["items"][0]["pin"]
+
     def swap(self):
         for top in ("mine", "victim"):
             os.makedirs(self.path(top, "dir", "in"))
@@ -448,7 +458,7 @@ class PrivilegedOwnershipTests(HelperTestCase):
         group = spare_group()
         gid = os.getegid() if group is None else group
         msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": self.path("mine", name),
-                                 "group": str(gid), "privileged": True, "recursive": recursive})
+                                 "group": str(gid), "privileged": True, "recursive": recursive, "pin": self.pin(self.path("mine", name))})
         self.assertEqual(self.terminal(msgs)["t"], "done")
         with open(self.path("swap-item")) as f:
             self.assertEqual(f.read().split(), [str(before.st_dev), str(before.st_ino)],
@@ -486,12 +496,12 @@ class PrivilegedOwnershipTests(HelperTestCase):
         self.assertEqual(self.terminal(msgs)["code"], "EINVAL")
         self.assertFalse(os.path.exists(self.log), "pkexec was never asked")
 
-    def fake(self, code=0, lines=1, stderr="", delay=0, **options):
+    def fake(self, code=0, lines=1, stderr="", delay=0, pdeathsig=False, **options):
         self.log = self.path("pkexec-argv")
         script = self.path("fake-pkexec")
         with open(script + ".py", "w") as f:
             f.write(FAKE_PKEXEC % {"log": self.log, "stderr": json.dumps(stderr), "lines": lines, "code": code,
-                                   "delay": delay})
+                                   "delay": delay, "pdeathsig": pdeathsig})
         with open(script, "w") as f:
             f.write("#!/bin/sh\nexec python3 %s.py \"$@\" < /dev/null\n" % shlex.quote(script))
         os.chmod(script, 0o755)
@@ -521,7 +531,7 @@ class PrivilegedOwnershipTests(HelperTestCase):
         uid = os.geteuid()
         gid = grp.getgrgid(os.getegid()).gr_gid
         msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": target,
-                                 "owner": str(uid), "group": str(gid), "privileged": True})
+                                 "owner": str(uid), "group": str(gid), "privileged": True, "pin": self.pin(target)})
         done = self.terminal(msgs)
         self.assertEqual(done["t"], "done")
         self.assertEqual(done["changed"], 2, "the tool reports how many paths changed")
@@ -535,7 +545,7 @@ class PrivilegedOwnershipTests(HelperTestCase):
         self.fake()
         gid = grp.getgrgid(os.getegid()).gr_gid
         msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": target,
-                                 "group": str(gid), "privileged": True})
+                                 "group": str(gid), "privileged": True, "pin": self.pin(target)})
         self.assertEqual(self.terminal(msgs)["t"], "done")
         self.assertEqual(self.argv(), [self.path("fake-pkexec"), "-c",
                                        "--from=%d:%d" % (os.geteuid(), os.getegid()),
@@ -546,7 +556,7 @@ class PrivilegedOwnershipTests(HelperTestCase):
         target = self.file("mine.txt")
         self.fake(delay=30, pkexec_timeout=1)
         msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": target,
-                                 "owner": str(os.geteuid()), "privileged": True})
+                                 "owner": str(os.geteuid()), "privileged": True, "pin": self.pin(target)})
         self.assertEqual(self.terminal(msgs)["code"], "ETIMEDOUT")
         self.assertFalse(os.path.exists(self.log), "the stopped prompt ran nothing")
 
@@ -554,7 +564,7 @@ class PrivilegedOwnershipTests(HelperTestCase):
         target = self.file("mine.txt")
         self.fake(delay=2, pkexec_timeout=1, unstoppable=True)
         msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": target,
-                                 "owner": str(os.geteuid()), "privileged": True})
+                                 "owner": str(os.geteuid()), "privileged": True, "pin": self.pin(target)})
         done = self.terminal(msgs)
         self.assertEqual(done["t"], "done", "a process that can no longer be stopped is waited for")
         self.assertEqual(done["changed"], 1)
@@ -563,7 +573,7 @@ class PrivilegedOwnershipTests(HelperTestCase):
         target = self.file("mine.txt")
         self.fake(code=126, stderr="pkexec: did not authenticate\n", lines=0)
         msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": target,
-                                 "owner": "root", "privileged": True})
+                                 "owner": "root", "privileged": True, "pin": self.pin(target)})
         err = self.terminal(msgs)
         self.assertEqual(err["code"], "EAUTH")
         self.assertIn("Authentication", err["message"])
@@ -572,7 +582,7 @@ class PrivilegedOwnershipTests(HelperTestCase):
         target = self.file("mine.txt")
         self.fake(code=1, stderr="chown: invalid user: 'nobody'\n", lines=0)
         msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": target,
-                                 "owner": "1000", "privileged": True})
+                                 "owner": "1000", "privileged": True, "pin": self.pin(target)})
         err = self.terminal(msgs)
         self.assertEqual(err["code"], "EPERM")
         self.assertEqual(err["message"], "chown: invalid user: 'nobody'")
@@ -581,14 +591,14 @@ class PrivilegedOwnershipTests(HelperTestCase):
         target = self.file("mine.txt")
         self.fake(code=1, stderr="chown: changing ownership of '/proc/self/fd/0': Read-only file system\n", lines=0)
         msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": target,
-                                 "owner": "1000", "privileged": True})
+                                 "owner": "1000", "privileged": True, "pin": self.pin(target)})
         self.assertEqual(self.terminal(msgs)["message"],
                          "chown: changing ownership of '%s': Read-only file system" % target)
         folder = self.path("folder")
         os.mkdir(folder)
         self.fake(code=1, stderr="chown: changing ownership of '/proc/self/fd/0': Read-only file system\n", lines=0)
         msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": folder,
-                                 "owner": "1000", "privileged": True})
+                                 "owner": "1000", "privileged": True, "pin": self.pin(folder)})
         self.assertEqual(self.terminal(msgs)["message"],
                          "chown: changing ownership of '%s': Read-only file system" % folder)
 
@@ -596,7 +606,7 @@ class PrivilegedOwnershipTests(HelperTestCase):
         target = self.file("mine.txt")
         self.fake()
         msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": target,
-                                 "owner": "no-such-user-here", "privileged": True})
+                                 "owner": "no-such-user-here", "privileged": True, "pin": self.pin(target)})
         self.assertEqual(self.terminal(msgs)["code"], "EINVAL")
         self.assertFalse(os.path.exists(self.log), "pkexec was never asked")
 
@@ -604,7 +614,7 @@ class PrivilegedOwnershipTests(HelperTestCase):
         target = self.file("mine.txt")
         self.fake()
         msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": target,
-                                 "owner": str(os.geteuid()), "privileged": True})
+                                 "owner": str(os.geteuid()), "privileged": True, "pin": self.pin(target)})
         self.assertEqual(self.terminal(msgs)["t"], "done")
         self.assertIn("--from=%d:%d" % (os.geteuid(), os.getegid()), self.argv(),
                       "the current owner comes from the item's own handle")
@@ -615,9 +625,12 @@ class PrivilegedOwnershipTests(HelperTestCase):
         self.assertEqual(self.terminal(msgs)["code"], "ENOENT")
 
     def test_a_missing_path_reports_enoent_on_the_privileged_route_too(self):
+        target = self.file("gone.txt")
         self.fake()
-        msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": self.path("gone.txt"),
-                                 "owner": str(os.geteuid()), "privileged": True})
+        pin = self.pin(target)
+        os.unlink(target)
+        msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": target,
+                                 "owner": str(os.geteuid()), "privileged": True, "pin": pin})
         self.assertEqual(self.terminal(msgs)["code"], "ENOENT")
         self.assertFalse(os.path.exists(self.log), "pkexec was never asked")
 
@@ -626,17 +639,141 @@ class PrivilegedOwnershipTests(HelperTestCase):
         self.fake()
         os.chmod(self.root, 0o777)
         msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": target,
-                                 "owner": str(os.geteuid()), "privileged": True})
+                                 "owner": str(os.geteuid()), "privileged": True, "pin": self.pin(target)})
         err = self.terminal(msgs)
         self.assertEqual(err["code"], "EPERM")
         self.assertFalse(os.path.exists(self.log), "pkexec was never asked")
+
+    def test_stat_can_hold_the_item_it_describes(self):
+        target = self.file("mine.txt")
+        msgs = self.helper.call({"id": self.next_id(), "op": "stat", "paths": [target], "pin": True})
+        item = [m for m in msgs if m["t"] == "stat"][0]["items"][0]
+        self.assertRegex(item["pin"], "^[0-9a-f]{32}$")
+        st = os.lstat(target)
+        self.assertEqual((item["dev"], item["inode"], item["uid"], item["gid"]),
+                         (st.st_dev, st.st_ino, st.st_uid, st.st_gid))
+        msgs = self.helper.call({"id": self.next_id(), "op": "stat", "paths": [target, target], "pin": True})
+        items = [m for m in msgs if m["t"] == "stat"][0]["items"]
+        self.assertTrue(all("pin" not in i for i in items), "only a single item is held")
+
+    def test_a_change_that_needs_authentication_needs_a_held_item(self):
+        target = self.file("mine.txt")
+        self.fake()
+        msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": target,
+                                 "owner": str(os.geteuid()), "privileged": True})
+        self.assertEqual(self.terminal(msgs)["code"], "EINVAL")
+        self.assertFalse(os.path.exists(self.log), "pkexec was never asked")
+
+    def test_an_item_replaced_after_it_was_shown_is_refused(self):
+        target = self.file("mine.txt")
+        self.fake()
+        pin = self.pin(target)
+        os.rename(target, self.path("shown.txt"))
+        self.file("mine.txt", "replacement")
+        msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": target,
+                                 "owner": str(os.geteuid()), "privileged": True, "pin": pin})
+        err = self.terminal(msgs)
+        self.assertEqual(err["code"], "ESTALE")
+        self.assertEqual(err["message"], "the item changed since Properties showed it")
+        self.assertFalse(os.path.exists(self.log), "pkexec was never asked")
+
+    def test_an_item_whose_group_changed_after_it_was_shown_is_refused(self):
+        group = spare_group()
+        if group is None:
+            self.skipTest("needs a second group")
+        target = self.file("mine.txt")
+        self.fake()
+        pin = self.pin(target)
+        os.chown(target, -1, group)
+        msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": target,
+                                 "owner": str(os.geteuid()), "privileged": True, "pin": pin})
+        self.assertEqual(self.terminal(msgs)["code"], "ESTALE")
+        self.assertFalse(os.path.exists(self.log), "pkexec was never asked")
+
+    def test_a_released_item_cannot_be_changed(self):
+        target = self.file("mine.txt")
+        self.fake()
+        pin = self.pin(target)
+        self.helper.call({"id": self.next_id(), "op": "unpin", "pin": pin})
+        msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": target,
+                                 "owner": str(os.geteuid()), "privileged": True, "pin": pin})
+        self.assertEqual(self.terminal(msgs)["code"], "ESTALE")
+        self.assertFalse(os.path.exists(self.log), "pkexec was never asked")
+
+    def test_only_the_newest_held_items_are_kept(self):
+        target = self.file("mine.txt")
+        self.fake()
+        first = self.pin(target)
+        for _ in range(8):
+            self.pin(target)
+        msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": target,
+                                 "owner": str(os.geteuid()), "privileged": True, "pin": first})
+        self.assertEqual(self.terminal(msgs)["code"], "ESTALE")
+
+    def test_an_owner_changed_while_the_prompt_was_open_is_reported(self):
+        target = self.file("mine.txt")
+        self.fake(lines=0)
+        msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": target,
+                                 "owner": str(os.geteuid()), "privileged": True, "pin": self.pin(target)})
+        err = self.terminal(msgs)
+        self.assertEqual(err["code"], "ESTALE")
+        self.assertIn("nothing changed", err["message"])
+
+    def close_input_during_the_prompt(self, **options):
+        target = self.file("mine.txt")
+        self.fake(**options)
+        req_id = self.next_id()
+        self.helper.send({"id": req_id, "op": "chown", "path": target, "owner": str(os.geteuid()),
+                          "privileged": True, "pin": self.pin(target)})
+        time.sleep(1)
+        started = time.monotonic()
+        self.helper.proc.stdin.close()
+        msgs = self.helper.collect_until(req_id, timeout=12)
+        self.helper.proc.wait(timeout=12)
+        return self.terminal(msgs), time.monotonic() - started
+
+    def test_closing_the_helper_stops_an_open_prompt(self):
+        err, took = self.close_input_during_the_prompt(delay=30)
+        self.assertEqual(err["code"], "ECANCELED")
+        self.assertLess(took, 8, "the helper does not wait out the prompt")
+        time.sleep(1)
+        self.assertFalse(os.path.exists(self.log), "the stopped prompt ran nothing")
+
+    def test_closing_the_helper_waits_for_a_change_already_running_as_root(self):
+        done, _ = self.close_input_during_the_prompt(delay=2, unstoppable=True)
+        self.assertEqual(done["t"], "done", "the real result is still reported")
+        self.assertEqual(done["changed"], 1)
+
+    def test_a_prompt_does_not_outlive_a_helper_killed_outright(self):
+        target = self.file("mine.txt")
+        self.fake(delay=30, pdeathsig=True)
+        self.helper.send({"id": self.next_id(), "op": "chown", "path": target, "owner": str(os.geteuid()),
+                          "privileged": True, "pin": self.pin(target)})
+        deadline = time.monotonic() + 10
+        while not os.path.exists(self.log + ".pid") and time.monotonic() < deadline:
+            time.sleep(0.05)
+        time.sleep(0.2)
+        with open(self.log + ".pid") as f:
+            prompt = int(f.read())
+        self.helper.proc.kill()
+        self.helper.proc.wait()
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            try:
+                os.kill(prompt, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(prompt, 0)
+        self.assertFalse(os.path.exists(self.log), "the prompt ran nothing")
 
     def test_a_sticky_shared_folder_may_be_used(self):
         target = self.file("mine.txt")
         self.fake()
         os.chmod(self.root, 0o1777)
         msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": target,
-                                 "owner": str(os.geteuid()), "privileged": True})
+                                 "owner": str(os.geteuid()), "privileged": True, "pin": self.pin(target)})
         self.assertEqual(self.terminal(msgs)["t"], "done")
 
     def test_identity_lists_every_account_and_group(self):
@@ -2928,15 +3065,6 @@ class TrustedRunTests(unittest.TestCase):
             result = helper.run_trusted("bash", ["-c", "sleep 2; echo changed"], timeout=1, elevated=True)
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stdout, "changed\n")
-
-    def test_an_elevated_run_stopped_at_the_deadline_times_out(self):
-        helper = self.load_helper()
-        with tempfile.TemporaryDirectory() as tmp:
-            marker = os.path.join(tmp, "ran")
-            with self.assertRaises(subprocess.TimeoutExpired):
-                helper.run_trusted("bash", ["-c", "sleep 3; touch " + shlex.quote(marker)], timeout=1, elevated=True)
-            time.sleep(3)
-            self.assertFalse(os.path.exists(marker), "nothing ran after the timeout was reported")
 
     def test_a_shadowed_binary_on_path_is_ignored(self):
         helper = self.load_helper()

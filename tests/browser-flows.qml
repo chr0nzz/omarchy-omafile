@@ -2569,8 +2569,17 @@ ShellRoot {
         var call = mock.called("changeOwner")
         verify(call !== null, "changeOwner runs")
         compare(call.args, ["/tmp/alpha.yml", "root", "", false, true], "the change goes the authenticated way")
+        var used = mock.ownerPin
+        verify(used.indexOf("pin:/tmp/alpha.yml:") === 0, "the change names the item Properties holds")
         tryVerify(function () { return !findChild(browser, "confirmQuestion").visible }, 3000)
+        tryVerify(function () {
+          var released = mock.called("unpin")
+          return released !== null && released.args[0] === used
+        }, 3000, "the refreshed details replace the held item")
+        var current = browser.propsInfo.pin
+        verify(current !== used && current !== "", "and hold the new one")
         browser.closeDialog()
+        compare(mock.called("unpin").args[0], current, "closing releases it")
       }
       function test_9t_cancelBacksOutOfAnOwnerChange() {
         waitRows()
@@ -2937,6 +2946,7 @@ ShellRoot {
         compare(modes.length, 1, "a whole tree is not guessed back")
         compare(modes[0].args, ["/tmp/docs", 0, 256, true])
         compare(mock.called("changeOwner").args, ["/tmp/docs", "", "wheel", true, false])
+        compare(mock.ownerPin, "", "a change without authentication sends no held item")
         compare(findChild(browser, "permissionsError").text,
           "Operation not permitted. The permission bits were already written.")
         mock.ownerResult = ({})

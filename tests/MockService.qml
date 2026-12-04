@@ -112,16 +112,19 @@ QtObject {
   function networkMounts() { return drives.filter(function (d) { return d.network === true }) }
   property var statItems: ({})
   property var devices: ({})
-  function statPaths(paths, cb) {
+  property int pinCount: 0
+  function statPaths(paths, cb, pin) {
     record("statPaths", [paths])
     var items = paths.map(function (p) {
       var item = mock.statItems[p] || { error: "ENOENT" }
       var out = { path: p, dev: mock.devices[p] !== undefined ? mock.devices[p] : 1 }
       for (var k in item) out[k] = item[k]
+      if (pin === true && !out.error) out.pin = "pin:" + p + ":" + (++mock.pinCount)
       return out
     })
     if (cb) cb(items)
   }
+  function unpin(token) { record("unpin", [token]) }
   property var identityInfo: ({ uid: 1000, user: "me", groups: ["me", "wheel"], root: false,
     allUsers: ["daemon", "me", "root"], allGroups: ["me", "nogroup", "users", "wheel"] })
   function identity(cb) { record("identity", []); if (cb) cb(identityInfo) }
@@ -134,8 +137,10 @@ QtObject {
     else if (onDone) onDone({})
   }
   property var ownerResult: ({})
-  function changeOwner(path, owner, group, recursive, privileged, onDone, onError) {
+  property string ownerPin: ""
+  function changeOwner(path, owner, group, recursive, privileged, pin, onDone, onError) {
     record("changeOwner", [path, owner, group, recursive, privileged === true])
+    ownerPin = String(pin || "")
     if (ownerResult.code && onError) onError(ownerResult)
     else if (onDone) onDone({})
   }
