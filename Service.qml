@@ -320,10 +320,16 @@ Item {
     if (path) sendOneWay({ op: "unwatch", path: path })
   }
 
-  function statPaths(paths, onResult) {
-    return request({ op: "stat", paths: paths }, {
+  function statPaths(paths, onResult, pin) {
+    var req = { op: "stat", paths: paths }
+    if (pin === true) req.pin = true
+    return request(req, {
       onData: function (m) { if (m.t === "stat" && onResult) onResult(m.items) }
     })
+  }
+
+  function unpin(token) {
+    if (token) sendOneWay({ op: "unpin", pin: String(token) })
   }
 
   function identity(onResult) {
@@ -349,11 +355,12 @@ Item {
     })
   }
 
-  function changeOwner(path, owner, group, recursive, privileged, onDone, onError) {
+  function changeOwner(path, owner, group, recursive, privileged, pin, onDone, onError) {
     var req = { op: "chown", path: path, recursive: !!recursive }
     if (owner) req.owner = owner
     if (group) req.group = group
     if (privileged === true) req.privileged = true
+    if (privileged === true && pin) req.pin = String(pin)
     return request(req, { onDone: onDone, onError: onError })
   }
 

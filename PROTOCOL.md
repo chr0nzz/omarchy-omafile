@@ -121,6 +121,20 @@ Replies `{"t": "stat", "items": [{...}]}` then `done`. Each item carries `path`,
 `group`, `nlink`, `disk`, `inode`, `dev`, `mime`, `linkTarget`. A path that cannot be stat'd
 yields an item with `error` set instead of the metadata fields.
 
+```
+{"id": N, "op": "stat", "paths": ["/a"], "pin": true}
+```
+
+With `pin: true` and a single path the item is opened through its parent folder handle with `O_PATH` and `O_NOFOLLOW`, described from that handle, and the handle is kept. The item then carries `pin`, a random token for `chown`. Properties asks this way, so the owner and group it shows belong to the held item. At most 8 items are held and the oldest is dropped first. An item that cannot be opened this way is described from `lstat` without `pin`.
+
+### unpin
+
+```
+{"id": N, "op": "unpin", "pin": "token"}
+```
+
+Releases an item held by `stat`. Replies `done`, also for a token that is not held.
+
 ### identity
 
 ```
@@ -156,20 +170,22 @@ Adds the `set` bits and removes the `clear` bits from the permission bits of `pa
 ### chown
 
 ```
-{"id": N, "op": "chown", "path": "/a", "owner": "name", "group": "name", "recursive": false, "privileged": false}
+{"id": N, "op": "chown", "path": "/a", "owner": "name", "group": "name", "recursive": false, "privileged": false, "pin": "token"}
 ```
 
 `owner` and `group` are optional but one is required. Names or numeric ids. Symlinks are not followed, and the tree is walked through folder handles. Replies `done` with `changed`, or `EPERM` when the caller may not make the change.
 
-With `privileged: true` the change is made through `/usr/bin/pkexec /usr/bin/chown -c --from=<uid>:<gid> <uid>[:<gid>] -- /proc/self/fd/0` instead, or `chown -h [-R] -c --from=<uid>:<gid> <uid>[:<gid>] -- /proc/self/fd/0/.` for a folder, so polkit asks for authentication the way mounting a drive does. Both programs are checked as root-owned non-symlinks in `/usr/bin`, `/bin` or `/usr/local/bin` first, and the numeric ids are resolved by the helper, so an unknown name fails with `EINVAL` before anything is asked.
+With `privileged: true` and the `pin` that `stat` gave for the item, the change is made through `/usr/bin/pkexec /usr/bin/chown -c --from=<uid>:<gid> <uid>[:<gid>] -- /proc/self/fd/0` instead, for a file, link or folder alike, so polkit asks for authentication the way mounting a drive does. Both programs are checked as root-owned non-symlinks in `/usr/bin`, `/bin` or `/usr/local/bin` first, and the numeric ids are resolved by the helper, so an unknown name fails with `EINVAL` before anything is asked.
 
-The item is opened through its parent folder handle with `O_PATH` and `O_NOFOLLOW` before the prompt, and that handle is the standard input of the elevated command. `chown` acts on the handle and is never given the path, so swapping a folder in the path while the prompt is open cannot redirect the change. With `recursive` the walk starts from the handle and does not follow links. The `--from` pair is the current owner and group as read from the same handle, so a change made in the meantime is left alone, and with `recursive` so are entries inside that have another owner. The route is refused with `EPERM`, before any prompt, when a folder in the path belongs to someone other than root or you, or is writable by group or others without the sticky bit, since that user could swap the item while the prompt is open. A missing path gives `ENOENT` here as elsewhere. Two minutes are allowed for the prompt. Errors: `EAUTH` when the authentication fails or is cancelled, `ETIMEDOUT` when the prompt goes unanswered, `EUNSUPPORTED` when `pkexec` or `chown` is missing, and `EPERM` with the tool's message for anything else.
+The change is made on the held item, and its handle is the standard input of the elevated command. Before any prompt the path is looked up again through its parent folder handle, and the request is refused with `ESTALE` unless it still leads to the held item with the owner and group that were shown. The handle keeps the item alive, so a replacement cannot reuse its inode number. Without `pin` the request is refused with `EINVAL`, and with a token that is no longer held with `ESTALE`. `chown` acts on the handle and is never given the path, so swapping a folder in the path while the prompt is open cannot redirect the change. For a file or folder `chown` opens the handle, checks `--from` and makes the change through that one open item, so the check and the change cannot land on different items. The `--from` pair is the owner and group that were shown, so a change made while the prompt is open is left alone, and the helper reports it with `ESTALE` instead of success. `recursive` is refused with `EINVAL` before any prompt: `chown -R` checks each entry and then changes it by name, so an entry swapped in between would be changed unchecked. The route is refused with `EPERM`, before any prompt, when a folder in the path belongs to someone other than root or you, or is writable by group or others without the sticky bit, since that user could swap the item while the prompt is open. A missing path gives `ENOENT` here as elsewhere.
 
-The request goes to polkit's `org.freedesktop.policykit.exec` action, whose policy is `auth_admin` with no `_keep`, so nothing is remembered once the dialog closes and the next change is asked for again. Cancelling or letting the prompt expire ends the whole process group the prompt was started in, so no privileged helper is left running behind the window. The password is never held by omafile: keystrokes reach the session's polkit agent and PAM, and the helper only ever passes paths and numeric ids.
+Two minutes are allowed for the prompt. When they run out the helper stops the prompt's process group and reports `ETIMEDOUT`. If the kernel refuses that because the authentication went through and `chown` is already running as root, the helper waits for it and reports its real result instead. When the helper's standard input closes it does the same for every open prompt, starts no new one, and waits for each before exiting, so a stopped prompt is reported as `ECANCELED` and a change already running as root with its real result. If the helper is killed outright, `pkexec` is stopped by the kernel: it sets its own parent-death signal to `SIGTERM` before it asks polkit, and that setting is cleared only when it switches to root after the authentication, so a `chown` already running as root finishes. Errors: `EAUTH` when the authentication fails or is cancelled, `ETIMEDOUT` when the prompt goes unanswered, `ECANCELED` when Omafile closes during the prompt, `ESTALE` as above, `EUNSUPPORTED` when `pkexec` or `chown` is missing, and `EPERM` with the tool's message for anything else.
 
-When a change touches both the bits and the ownership the panel writes the bits first, since handing an item to another account can take this account's right to change the bits with it. If the ownership change is then refused or cancelled, the panel puts the bits back on a single item and says so. For a folder changed with everything inside it, the bits stay written and the message says that instead.
+The request goes to polkit's `org.freedesktop.policykit.exec` action, whose policy is `auth_admin` with no `_keep`, so nothing is remembered once the dialog closes and the next change is asked for again. A cancelled prompt ends `pkexec` without running anything. An expired prompt, or one left open when the helper closes or is killed, is stopped as above, so no prompt is left waiting behind the window. The password is never held by omafile: keystrokes reach the session's polkit agent and PAM, and the helper only ever passes a handle and numeric ids.
 
-The op follows `-h`, so it acts on the link itself when it is asked to. The panel does not offer an owner or group change for a link: the kernel checks the target's ids for access, so the row points at the target instead.
+When a change touches both the bits and the ownership the panel writes the bits first, since handing an item to another account can take this account's right to change the bits with it. If the ownership change is then refused or cancelled, the panel puts the bits back on a single item and says so. For a folder changed with everything inside it, the bits stay written and the message says that instead. A change that needs authentication covers the item alone, so the panel hides Apply to enclosed items while one is pending and says so.
+
+The op acts on the link itself when it is asked to. The panel does not offer an owner or group change for a link: the kernel checks the target's ids for access, so the row points at the target instead.
 
 ### du
 
@@ -651,9 +667,10 @@ Writes to stdout are serialized behind a single lock so lines never interleave.
 
 ## Safety
 
-The helper runs with the invoking user's permissions and never escalates. It contains
-no `sudo`, no `pkexec`, no shell invocation, no network access and no third-party
-imports. Every subprocess it does spawn is a fixed argv list of a trusted system tool, such as util-linux, udisksctl or bsdtar.
+The helper runs with the invoking user's permissions. Its one escalation is the owner or
+group change described under `chown`, made with `pkexec chown` on a held item. It contains
+no `sudo`, no shell invocation, no network access and no third-party imports. Every
+subprocess it does spawn is a fixed argv list of a trusted system tool, such as util-linux, udisksctl or bsdtar.
 
 ### clipimage
 

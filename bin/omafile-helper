@@ -390,12 +390,20 @@ def op_unwatch(req):
 def op_stat(req):
     req_id = req["id"]
     paths = req.get("paths") or []
+    pin = req.get("pin") is True and len(paths) == 1
     items = []
     for p in paths:
         item = {"path": p}
         try:
             pb = to_bytes(p)
-            lst = os.lstat(pb)
+            lst = None
+            if pin:
+                try:
+                    item["pin"], lst = pin_item(pb)
+                except OSError:
+                    lst = None
+            if lst is None:
+                lst = os.lstat(pb)
             kind, size, link_target = classify(pb, lst)
             name = to_str(os.path.basename(pb))
             try:
@@ -1835,7 +1843,45 @@ def lookup_group(name):
 
 PKEXEC_TIMEOUT = 120
 HELD_ITEM = "/proc/self/fd/0"
-HELD_FOLDER = HELD_ITEM + "/."
+PIN_LIMIT = 8
+PINS_LOCK = threading.Lock()
+PINS = {}
+
+
+def pin_item(path_bytes):
+    parent_fd, name = open_parent_safely(path_bytes)
+    try:
+        fd = os.open(name, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent_fd)
+    finally:
+        os.close(parent_fd)
+    try:
+        st = os.fstat(fd)
+    except OSError:
+        os.close(fd)
+        raise
+    token = os.urandom(16).hex()
+    with PINS_LOCK:
+        PINS[token] = (fd, st)
+        while len(PINS) > PIN_LIMIT:
+            os.close(PINS.pop(next(iter(PINS)))[0])
+    return token, st
+
+
+def take_pin(token):
+    with PINS_LOCK:
+        held = PINS.get(token)
+        if held is None:
+            return None, None
+        return os.dup(held[0]), held[1]
+
+
+def op_unpin(req):
+    token = req.get("pin")
+    with PINS_LOCK:
+        held = PINS.pop(token, None) if isinstance(token, str) else None
+    if held is not None:
+        os.close(held[0])
+    send_done(req["id"])
 
 
 class AuthFailure(Exception):
@@ -1852,20 +1898,15 @@ def chown_spec(uid, gid):
     return ":%d" % gid
 
 
-def privileged_chown(item_fd, path, uid, gid, recursive):
+def privileged_chown(item_fd, path, uid, gid, shown):
     chown = trusted_program("chown")
-    st = os.fstat(item_fd)
-    argv = ["-c", "--from=" + chown_spec(st.st_uid, st.st_gid), chown_spec(uid, gid), "--"]
-    if stat.S_ISDIR(st.st_mode):
-        argv = ["-h"] + (["-R"] if recursive else []) + argv + [HELD_FOLDER]
-    else:
-        argv.append(HELD_ITEM)
-    proc = run_trusted("pkexec", [chown] + argv, timeout=PKEXEC_TIMEOUT, stdin_fd=item_fd)
+    argv = [chown, "-c", "--from=" + chown_spec(shown.st_uid, shown.st_gid), chown_spec(uid, gid), "--", HELD_ITEM]
+    proc = run_trusted("pkexec", argv, timeout=PKEXEC_TIMEOUT, stdin_fd=item_fd, elevated=True)
     if proc.returncode == 126:
         raise AuthFailure("Authentication failed or was cancelled")
     if proc.returncode != 0:
         message = udisks_message(proc.stderr, "the ownership could not be changed")
-        raise OSError(errno.EPERM, message.replace(HELD_FOLDER, path).replace(HELD_ITEM, path))
+        raise OSError(errno.EPERM, message.replace(HELD_ITEM, path))
     return len([line for line in (proc.stdout or "").splitlines() if line.strip()])
 
 
@@ -1881,24 +1922,43 @@ def op_chown(req):
         uid = lookup_owner(owner) if owner is not None else -1
         gid = lookup_group(group) if group is not None else -1
         if req.get("privileged") is True:
+            if req.get("recursive"):
+                send_error(req_id, "EINVAL", "a change that needs authentication applies to this item only", path)
+                return
+            if not isinstance(req.get("pin"), str):
+                send_error(req_id, "EINVAL", "a change that needs authentication needs the item Properties holds", path)
+                return
             def own_folders(st):
                 if not folder_we_control(st):
                     raise OSError(errno.EPERM, "a folder in this path can be changed by others", path)
             parent_fd, name = open_parent_safely(to_bytes(path), check=own_folders)
             try:
-                item_fd = os.open(name, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent_fd)
+                current = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
             finally:
                 os.close(parent_fd)
+            item_fd, shown = take_pin(req["pin"])
+            if item_fd is None:
+                send_error(req_id, "ESTALE", "Properties no longer holds this item, open it again", path)
+                return
             try:
-                changed = privileged_chown(item_fd, path, uid, gid, bool(req.get("recursive")))
+                if (current.st_dev, current.st_ino, current.st_uid, current.st_gid) != (
+                        shown.st_dev, shown.st_ino, shown.st_uid, shown.st_gid):
+                    send_error(req_id, "ESTALE", "the item changed since Properties showed it", path)
+                    return
+                changed = privileged_chown(item_fd, path, uid, gid, shown)
             except FileNotFoundError as e:
                 send_error(req_id, "EUNSUPPORTED", "%s is not installed" % (e.filename or "pkexec"), path)
             except AuthFailure as e:
                 send_error(req_id, "EAUTH", e.message, path)
             except subprocess.TimeoutExpired:
                 send_error(req_id, "ETIMEDOUT", "the authentication prompt timed out", path)
+            except HelperClosing:
+                send_error(req_id, "ECANCELED", "Omafile closed before the authentication finished, so nothing changed", path)
             else:
-                send_done(req_id, path=path, changed=changed)
+                if changed == 0:
+                    send_error(req_id, "ESTALE", "the owner or group changed while the prompt was open, so nothing changed", path)
+                else:
+                    send_done(req_id, path=path, changed=changed)
             finally:
                 os.close(item_fd)
             return
@@ -3112,32 +3172,85 @@ def kill_process_group(proc):
         pass
 
 
-def run_trusted(name, args, stdin_text=None, timeout=30, limit=MAX_CAPTURE_BYTES, extra_env=None, raw=False, stdin_fd=None):
+ELEVATED_LOCK = threading.Lock()
+ELEVATED = {}
+CLOSING = [False]
+
+
+class HelperClosing(Exception):
+    pass
+
+
+def stop_prompt(proc, stopped):
+    if proc.returncode is not None:
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
+        return
+    stopped[0] = True
+
+
+def close_elevated():
+    with ELEVATED_LOCK:
+        CLOSING[0] = True
+        running = list(ELEVATED.items())
+    for proc, stopped in running:
+        stop_prompt(proc, stopped)
+
+
+def run_trusted(name, args, stdin_text=None, timeout=30, limit=MAX_CAPTURE_BYTES, extra_env=None, raw=False, stdin_fd=None, elevated=False):
     program = trusted_program(name)
     argv = [program] + list(args)
     env = trusted_env()
     if extra_env:
         env.update(extra_env)
-    proc = subprocess.Popen(
-        argv,
-        stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL if stdin_fd is None else stdin_fd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        env=env,
-        shell=False,
-        close_fds=True,
-        start_new_session=True)
+
+    def start():
+        return subprocess.Popen(
+            argv,
+            stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL if stdin_fd is None else stdin_fd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+            shell=False,
+            close_fds=True,
+            start_new_session=True)
+
+    stopped = [False]
+    if elevated:
+        with ELEVATED_LOCK:
+            if CLOSING[0]:
+                raise HelperClosing()
+            proc = start()
+            ELEVATED[proc] = stopped
+    else:
+        proc = start()
     pending = stdin_text.encode("utf-8", "replace") if stdin_text is not None else b""
     captured_out = bytearray()
     captured_err = bytearray()
     buffers = {proc.stdout: captured_out, proc.stderr: captured_err}
     open_readers = [proc.stdout, proc.stderr]
     deadline = time.monotonic() + timeout
+    timed_out = [False]
+
+    def time_left():
+        nonlocal deadline
+        if deadline is None:
+            return 0.5
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            return remaining
+        if elevated:
+            timed_out[0] = True
+            stop_prompt(proc, stopped)
+            deadline = None
+            return 0.5
+        raise subprocess.TimeoutExpired(argv, timeout)
+
     try:
         while open_readers or pending:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise subprocess.TimeoutExpired(argv, timeout)
+            remaining = time_left()
             writers = [proc.stdin] if pending and proc.stdin else []
             readable, writable, _ = select.select(
                 open_readers, writers, [], min(remaining, 0.5))
@@ -3161,12 +3274,19 @@ def run_trusted(name, args, stdin_text=None, timeout=30, limit=MAX_CAPTURE_BYTES
                 buffer = buffers[stream]
                 if len(buffer) < limit:
                     buffer.extend(chunk[:limit - len(buffer)])
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise subprocess.TimeoutExpired(argv, timeout)
-        proc.wait(timeout=remaining)
+        while True:
+            remaining = time_left()
+            try:
+                proc.wait(timeout=None if deadline is None else remaining)
+                break
+            except subprocess.TimeoutExpired:
+                continue
     except BaseException:
-        kill_process_group(proc)
+        if elevated:
+            stop_prompt(proc, stopped)
+            proc.wait()
+        else:
+            kill_process_group(proc)
         raise
     finally:
         pending = b""
@@ -3176,6 +3296,13 @@ def run_trusted(name, args, stdin_text=None, timeout=30, limit=MAX_CAPTURE_BYTES
                     stream.close()
                 except OSError:
                     pass
+        if elevated:
+            with ELEVATED_LOCK:
+                ELEVATED.pop(proc, None)
+    if elevated and stopped[0] and proc.returncode == -signal.SIGKILL:
+        if timed_out[0]:
+            raise subprocess.TimeoutExpired(argv, timeout)
+        raise HelperClosing()
     if raw:
         return subprocess.CompletedProcess(argv, proc.returncode, bytes(captured_out), bytes(captured_err))
     return subprocess.CompletedProcess(
@@ -5374,6 +5501,7 @@ SIMPLE_OPS = {
     "setopener": op_setopener,
     "chmod": op_chmod,
     "chown": op_chown,
+    "unpin": op_unpin,
     "symlink": op_symlink,
     "freespace": op_freespace,
     "drives": op_drives,
@@ -5467,16 +5595,17 @@ def main():
         except Exception as e:
             sys.stderr.write("bad request line: %s\n" % e)
             sys.stderr.flush()
+    close_elevated()
     deadline = time.monotonic() + 15.0
-    while time.monotonic() < deadline:
+    while True:
         with ACTIVE_THREADS_LOCK:
             remaining = list(ACTIVE_THREADS)
-        if not remaining:
+        with ELEVATED_LOCK:
+            waiting = bool(ELEVATED)
+        if not remaining or (not waiting and time.monotonic() >= deadline):
             break
         for t in remaining:
             t.join(timeout=0.1)
-            if time.monotonic() >= deadline:
-                break
 
 if __name__ == "__main__":
     main()

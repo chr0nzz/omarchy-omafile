@@ -173,6 +173,7 @@ Column {
 
   readonly property bool ownerNeedsAuth: ownerDirty && !canChown
   readonly property bool groupNeedsAuth: groupDirty && !groupSettable(editGroup)
+  readonly property bool authNeeded: ownerNeedsAuth || groupNeedsAuth
 
   property string guardFolder: ""
   property string inheritNotice: ""
@@ -299,8 +300,8 @@ Column {
     busy = true
     errorText = ""
     var path = entry.path
-    var tree = recursive && entry.isDir
-    var privileged = ownerNeedsAuth || groupNeedsAuth
+    var privileged = authNeeded
+    var tree = recursive && entry.isDir && !privileged
     var written = null
     var finish = function () {
       busy = false
@@ -326,7 +327,7 @@ Column {
         return
       }
       service.changeOwner(path, ownerDirty ? editOwner : "", groupDirty ? editGroup : "",
-        tree, privileged, finish, ownerFailed)
+        tree, privileged, privileged && info && info.pin ? String(info.pin) : "", finish, ownerFailed)
     }
     if (modeDirty) {
       var change = Model.modeChange(originalBits, editBits)
@@ -1017,11 +1018,23 @@ Column {
     Toggle {
       objectName: "recursiveToggle"
       width: parent.width
-      visible: panel.canChmod && panel.entry !== null && panel.entry.isDir
+      visible: panel.canChmod && panel.entry !== null && panel.entry.isDir && !panel.authNeeded
       label: "Apply to enclosed items"
       description: "Also change everything inside this folder"
       checked: panel.recursive
       onClicked: panel.recursive = !panel.recursive
+    }
+
+    Text {
+      objectName: "authFolderOnlyNote"
+      textFormat: Text.PlainText
+      width: parent.width
+      visible: panel.entry !== null && panel.entry.isDir && panel.authNeeded
+      text: "Changes that need authentication apply to this folder only"
+      color: panel.dim
+      font.family: Style.font.family
+      font.pixelSize: Style.font.caption
+      wrapMode: Text.Wrap
     }
 
     Text {
