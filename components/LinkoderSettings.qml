@@ -1,11 +1,11 @@
 import QtQuick
-import qs.Commons as Commons
+import qs.Commons
 import qs.Ui
 
 Column {
   id: panel
   required property var browser
-  spacing: Commons.Style.space(4)
+  spacing: Style.space(4)
   Toggle {
     id: toggle
     width: parent.width
@@ -60,9 +60,9 @@ Column {
     width: parent.width
     textFormat: Text.PlainText
     wrapMode: Text.Wrap
-    color: Commons.Color.popups.text
-    font.family: Commons.Style.font.family
-    font.pixelSize: Commons.Style.font.caption
+    color: Color.popups.text
+    font.family: Style.font.family
+    font.pixelSize: Style.font.caption
     text: "Chromium Browsers can understand 1mil characters in the URL. These are made for sharing small (less than ~1mb) files, and/or pretty-viewing markdown."
       + "\nLnKr is a static link previewer, along with MkIt."
       + "\nThey are repo-agnostic forks of p2r3's ha.mr (link compressor) and convert.to.it (file converter). Both are static github pages sites."
