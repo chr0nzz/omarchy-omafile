@@ -117,6 +117,38 @@ To make an archive, select files or folders, right click and choose **Compressâ€
 
 Right click a picture or video, or several, and choose **Transcodeâ€¦** to make a copy for sharing, with the same presets as Omarchy's `omarchy transcode`. Pictures become JPG, PNG, WebP, AVIF or JPEG XL at high (3160 px wide), medium (2160 px), low (1080 px) or their original size, turned the right way up and without their metadata, such as where a photo was taken. Videos become MP4 or GIF at 4K, 1080p, 720p or their original size, also without metadata. Original size keeps every pixel, except that a video's width and height are rounded down to even numbers, which MP4 needs. The copy is made next to each file as `name-size.format`, shows in the Transfers panel with a cancel button, and is selected when it is done. An existing file is never replaced: the copy gets a number. Unlike `omarchy transcode`, it does not replace your clipboard. WebP and AVIF are much smaller than JPG at the same quality and keep transparency, which JPG cannot; AVIF is the smallest but slower to make. JPEG XL is as small, is the best choice for keeping your own pictures, and is still not opened by every app or browser, so WebP is safer for sending. For a JPG, JPEG XL also offers **Lossless repack**: the picture is packed about 20 percent smaller with every pixel and its metadata kept, and `djxl` turns it back into a byte for byte copy of the original JPG. Lossless repack needs `cjxl` from libjxl, which Omarchy installs. Transcoding needs ImageMagick for pictures and `ffmpeg` for videos, which Omarchy installs.
 
+### Sharing a file as a link
+
+Turn on **Settings > Linkoder** to add **link / safe / make** to a single file's menu. 
+
+**Background:**
+
+Chromium Browsers can understand 1mil characters in the URL. These are made for sharing small (less than ~1mb) files, and/or pretty-viewing markdown.
+LnKr is a static link previewer, along with MkIt.
+They are repo-agnostic forks of p2r3's ha.mr (link compressor) and convert.to.it (file converter). Both are static github pages sites. 
+
+Your own fork's LnKr can be made aware of MkIt's baseURL if choosing to self-host.
+They can be put on any subdomain or site of your own.
+
+You can host them yourself (fork both github project pages for [link](https://github.com/CommanderTurtle/ln.kr) & [make](https://github.com/CommanderTurtle/mk.it) and turn pages on).
+Or, use the repositories' static pages, both github project page URLs remain completely static with no network-activity.
+
+Even though these remain static html pages with no backend, entirely reliant on js, URLs may be cached by your browser, so just note that these only exist as a framework effectively designed for sharing non-private files with friends (essentially, they're no different than if you shared your friend base64 for a document). Therefore, it's important to note that whatever remains in history as a URL effectively is the raw bytes for a file, so be careful, as anything encoded carries these bytes in plaintext, and as such it's not meant for private documents.
+
+Checked sha-hashes for the example configurations were last verified at 0a814e8 + 28842c9. BaseURLs are left intentionally not configured by default when enabling this feature.
+
+**How it works:**
+
+Encoding runs locally any js runtime such as Bun or Node.js 18+. **Open links with** defaults to the system handler. Choose an installed application by name or desktop ID, or select **Custom command** for an executable and optional flags. The encoding framework passed as an argument. This setting only affects Linkoder. The source freely remains copyleft in this repository. Take a look at the upstream project's source-code [here](https://github.com/CommanderTurtle/linkoder).
+
+**How to use:**
+
+Shift-click copies just the URL fragment. From the keyboard, choose a mode with Left or Right and press Enter or Shift+Enter.
+
+Click `link` to attempt to open a rich viewer in the browser. `safe` opens an iframe with no network action, unlike the former which also tries to Preview html files. The last option, `make`, will attempt to open a base64+deflated share link with the file, keeping it in as little bytes as possible.
+
+A link over 120,000 bytes is copied in full instead of opened, due to limitations of the linux kernel for piping to argv with over 125k bytes. So, rather than failing, a share hash-code will be copied to clipboard for manual entry. Likewise, for over 1m character links (1MB post-encoding), a timer explicitly prints the non-disruptive failure.
+
 ### Editing text
 
 Right click a text file and choose **Edit**, or press Ctrl+E, to edit it inside Omafile without opening another app. It is meant for quick changes to config files, notes and scripts up to 1 MB.
@@ -436,6 +468,9 @@ Configure these keys through the Omarchy bar widget settings:
 | `terminal` | Terminal command to open in the current directory |
 | `editorChoice` | Open in editor: empty to ask the first time, `omarchy` for Omarchy's default, `omafile` for Omafile's own editor, `own` for `editor` |
 | `editor` | Editor command, used when `editorChoice` is `own` |
+| `lnkrEnabled` / `lnkrVariant` | Show Linkoder for individual files (off by default); choose codec v1 through v4 (default v3) |
+| `lnkrLinkBase` / `lnkrMakeBase` | Link and Make viewer bases. Empty until you set one, so nothing links out on its own. A trailing slash is optional |
+| `lnkrLauncher` / `lnkrLauncherCommand` | Empty uses the system default; select an installed desktop app or a custom command in Settings > Linkoder |
 | `agent` | Command Open ... here runs in a terminal. Empty for your Omarchy default agent, then Claude Code |
 | `showTransferBadge` | Show a progress ring on the bar icon while a transfer runs |
 | `showDrives` | Show the Drives section in the sidebar |

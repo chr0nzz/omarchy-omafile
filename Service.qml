@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import qs.Commons
 import "Model.js" as Model
+import "LinkoderApps.js" as LinkoderApps
 
 Item {
   id: root
@@ -1295,6 +1296,12 @@ Item {
     next.push(record)
     transfers = next
     return id
+  }
+
+  function openLinkoderUrl(url) {
+    return LinkoderApps.open(url, settingNow("lnkrLauncher", ""), settingNow("lnkrLauncherCommand", ""),
+      id => DesktopEntries.byId(id), link => root.openExternally(link),
+      spec => Quickshell.execDetached(spec), Model)
   }
 
   function openExternally(path) {
