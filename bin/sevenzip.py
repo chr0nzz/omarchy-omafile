@@ -41,8 +41,9 @@ def checked(event):
 
 
 @contextmanager
-def checked_handle(name, parent_fd, expected, flags):
-    fd = os.open(name, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+def checked_handle(name, parent_fd, expected, flags, follow=False):
+    nofollow = 0 if follow else getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(name, flags | nofollow | getattr(os, "O_NONBLOCK", 0)
                  | getattr(os, "O_BINARY", 0), dir_fd=parent_fd)
     try:
         opened = os.fstat(fd)
@@ -53,8 +54,8 @@ def checked_handle(name, parent_fd, expected, flags):
         os.close(fd)
 
 
-def copy_snapshot(name, parent_fd, expected, target, event):
-    with checked_handle(name, parent_fd, expected, os.O_RDONLY) as fd, target.open("xb") as output:
+def copy_snapshot(name, parent_fd, expected, target, event, follow=False):
+    with checked_handle(name, parent_fd, expected, os.O_RDONLY, follow) as fd, target.open("xb") as output:
         while True:
             checked(event)
             block = os.read(fd, 1 << 20)
@@ -799,10 +800,17 @@ def process_at(exe, req, event, conflict, deliver, warn, original, layer=None):
             nonlocal skipped
             checked(event)
             source = src if parent_fd is None else src.name
-            s = os.stat(source, dir_fd=parent_fd, follow_symlinks=False)
+            entry = os.stat(source, dir_fd=parent_fd, follow_symlinks=False)
+            link = stat.S_ISLNK(entry.st_mode)
+            s = entry
+            if link:
+                try:
+                    s = os.stat(source, dir_fd=parent_fd)
+                except OSError:
+                    raise ArchiveError("That link has no target: " + str(src))
             folder = stat.S_ISDIR(s.st_mode)
             if not folder and not stat.S_ISREG(s.st_mode):
-                raise ArchiveError("Cannot add a link or special file: " + str(src))
+                raise ArchiveError("Cannot add a special file: " + str(src))
             member(name)
             if name in exists:
                 choice = conflict(str(src), name, folder and exists[name], exists[name] and not folder)
@@ -831,7 +839,7 @@ def process_at(exe, req, event, conflict, deliver, warn, original, layer=None):
             if folder:
                 target.mkdir(parents=True, exist_ok=True)
                 if os.listdir in os.supports_fd:
-                    with checked_handle(source, parent_fd, s, os.O_RDONLY | os.O_DIRECTORY) as fd:
+                    with checked_handle(source, parent_fd, s, os.O_RDONLY | os.O_DIRECTORY, link) as fd:
                         for child in sorted(os.listdir(fd)):
                             place(src / child, name + "/" + child, fd)
                 else:
@@ -839,13 +847,16 @@ def process_at(exe, req, event, conflict, deliver, warn, original, layer=None):
                         place(child, name + "/" + child.name)
             else:
                 target.parent.mkdir(parents=True, exist_ok=True)
-                try:
-                    os.link(source, target, src_dir_fd=parent_fd, follow_symlinks=False)
-                except OSError:
-                    copy_snapshot(source, parent_fd, s, target, event)
+                if link:
+                    copy_snapshot(source, parent_fd, s, target, event, follow=True)
                 else:
-                    if not os.path.samestat(s, target.lstat()) or not stat.S_ISREG(target.lstat().st_mode):
-                        raise ArchiveError("Source changed while preparing archive")
+                    try:
+                        os.link(source, target, src_dir_fd=parent_fd, follow_symlinks=False)
+                    except OSError:
+                        copy_snapshot(source, parent_fd, s, target, event)
+                    else:
+                        if not os.path.samestat(s, target.lstat()) or not stat.S_ISREG(target.lstat().st_mode):
+                            raise ArchiveError("Source changed while preparing archive")
         for src in sources:
             source_root = src.resolve()
             if (src == path or (not create and path.resolve().is_relative_to(source_root))
