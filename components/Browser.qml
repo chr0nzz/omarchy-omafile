@@ -1480,7 +1480,7 @@ Item {
       if (!inTrash && Model.textEditable(entry))
         items.push({ key: "edittext", label: "Edit", glyph: Icons.actionGlyph("rename"), hint: "Ctrl+E" })
       if (linkoder.canLink(entry))
-        items.push({ key: "linkoder", kind: "linkoder", label: "Linkoder" })
+        items.push({ key: "linkoder", kind: "linkoder", label: "", glyph: "" })
       if (entry.isDir)
         items.push({ key: "opentab", label: "Open in new tab", glyph: Icons.actionGlyph("add"), hint: "Ctrl+Enter" })
       else
@@ -3342,17 +3342,18 @@ Item {
             required property int index
             readonly property bool isHeader: modelData.kind === "header"
             readonly property bool isZoom: modelData.kind === "zoom"
+            readonly property bool isToolRow: modelData.kind === "linkoder"
             readonly property bool highlighted: !modelData.disabled && !isHeader
               && (root.menuCursor === index || (itemHover.hovered && !isZoom))
             width: menuColumn.width
-            height: modelData.label === "" ? Style.space(7)
+            height: modelData.label === "" ? (isToolRow ? Style.space(24) : Style.space(7))
               : (isHeader ? Style.space(20) : Style.space(24))
 
             Rectangle {
               anchors.centerIn: parent
               width: parent.width - Style.space(8)
               height: 1
-              visible: modelData.label === ""
+              visible: modelData.label === "" && !menuRow.isToolRow
               color: Util.alpha(Color.menu.text, 0.15)
             }
 
@@ -3373,12 +3374,11 @@ Item {
               anchors.fill: parent
               visible: modelData.label !== "" && !menuRow.isHeader
               radius: Style.cornerRadius
-              color: menuRow.highlighted && modelData.kind !== "linkoder" ? Color.menu.selectedBackground : "transparent"
+              color: menuRow.highlighted ? Color.menu.selectedBackground : "transparent"
 
               HoverHandler { id: itemHover }
 
               Row {
-                visible: menuRow.modelData.kind !== "linkoder"
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.leftMargin: Style.space(8)
@@ -3421,15 +3421,8 @@ Item {
 
               MouseArea {
                 anchors.fill: parent
-                enabled: !modelData.disabled && !menuRow.isZoom && modelData.kind !== "linkoder"
+                enabled: !modelData.disabled && !menuRow.isZoom
                 onClicked: root.runAction(modelData.key)
-              }
-
-              Loader {
-                active: menuRow.modelData.kind === "linkoder"
-                anchors.centerIn: parent
-                height: parent.height
-                sourceComponent: LinkoderMenu { tool: linkoder; current: root.menuCursor === menuRow.index }
               }
 
               Row {
@@ -3472,6 +3465,50 @@ Item {
                       anchors.fill: parent
                       enabled: !parent.atLimit
                       onClicked: root.runZoom(modelData.action)
+                    }
+                  }
+                }
+              }
+            }
+            Row {
+              anchors.horizontalCenter: parent.horizontalCenter
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: 0
+              visible: menuRow.isToolRow
+              Repeater {
+                model: [
+                  { index: 0, label: "link", first: true },
+                  { index: 1, label: "safe", first: false },
+                  { index: 2, label: "make", first: false }
+                ]
+                delegate: Row {
+                  required property var modelData
+                  spacing: 0
+                  Text {
+                    textFormat: Text.PlainText
+                    visible: !modelData.first
+                    text: "   |   "
+                    color: Util.alpha(Color.menu.text, 0.4)
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
+                    anchors.verticalCenter: parent.verticalCenter
+                  }
+                  Text {
+                    textFormat: Text.PlainText
+                    text: modelData.label
+                    color: toolItemHover.hovered ? Color.menu.selectedText : Color.menu.text
+                    opacity: modelData.disabled ? 0.35 : 1
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
+                    anchors.verticalCenter: parent.verticalCenter
+                    HoverHandler { id: toolItemHover }
+                    MouseArea {
+                      anchors.fill: parent
+                      enabled: !modelData.disabled
+                      onClicked: function (mouse) {
+                        var copyOnly = (mouse.modifiers & Qt.ShiftModifier) !== 0
+                        linkoder.launch(modelData.index, copyOnly)
+                      }
                     }
                   }
                 }
