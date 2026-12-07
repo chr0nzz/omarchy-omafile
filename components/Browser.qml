@@ -1479,6 +1479,8 @@ Item {
       var inTrash = Model.isTrashPath(entry.path, trashRoot())
       if (!inTrash && Model.textEditable(entry))
         items.push({ key: "edittext", label: "Edit", glyph: Icons.actionGlyph("rename"), hint: "Ctrl+E" })
+      if (linkoder.canLink(entry))
+        items.push({ key: "linkoder", kind: "linkoder", label: "Linkoder" })
       if (entry.isDir)
         items.push({ key: "opentab", label: "Open in new tab", glyph: Icons.actionGlyph("add"), hint: "Ctrl+Enter" })
       else
@@ -1488,8 +1490,6 @@ Item {
       items.push({ key: "copy", label: "Copy", glyph: Icons.actionGlyph("copy"), hint: "Ctrl+C" })
       items.push({ key: "paste", label: "Paste", glyph: Icons.actionGlyph("paste"), hint: "Ctrl+V", disabled: !service })
       items.push({ key: "copypath", label: "Copy path", glyph: Icons.actionGlyph("copy") })
-      if (linkoder.canLink(entry))
-        items.push({ key: "linkoder", kind: "linkoder", label: "Linkoder" })
       if (entry.isLink && !entry.isBroken && entry.linkTarget)
         items.push({ key: "reveallink", label: "Go to link target", glyph: Icons.actionGlyph("open") })
       separator()
