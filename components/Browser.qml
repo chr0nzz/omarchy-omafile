@@ -1479,6 +1479,8 @@ Item {
       var inTrash = Model.isTrashPath(entry.path, trashRoot())
       if (!inTrash && Model.textEditable(entry))
         items.push({ key: "edittext", label: "Edit", glyph: Icons.actionGlyph("rename"), hint: "Ctrl+E" })
+      if (archiveTools.available && !picking && compressTargets(entry).length)
+        items.push({ key: "sevenzip", kind: "sevenzip", label: "", glyph: "" })
       if (entry.isDir)
         items.push({ key: "opentab", label: "Open in new tab", glyph: Icons.actionGlyph("add"), hint: "Ctrl+Enter" })
       else
@@ -1497,8 +1499,6 @@ Item {
       items.push({ key: "rename", label: "Rename", glyph: Icons.actionGlyph("rename"), hint: "F2" })
       if (archiveTargets(entry).length > 0)
         items.push({ key: "extract", label: "Extract here", glyph: Icons.actionGlyph("extract") })
-      if (archiveTools.available && !picking && compressTargets(entry).length)
-        items.push({ key: "sevenzip", kind: "sevenzip", label: "7-Zip" })
       if (compressTargets(entry).length > 0)
         items.push({ key: "compress", label: "Compress\u2026", glyph: Icons.actionGlyph("extract") })
       if (transcodeTargets(entry).length > 0)
@@ -3337,18 +3337,18 @@ Item {
             required property int index
             readonly property bool isHeader: modelData.kind === "header"
             readonly property bool isZoom: modelData.kind === "zoom"
-            readonly property bool isArchive: modelData.kind === "sevenzip"
+            readonly property bool isToolRow: modelData.kind === "sevenzip"
             readonly property bool highlighted: !modelData.disabled && !isHeader
               && (root.menuCursor === index || (itemHover.hovered && !isZoom))
             width: menuColumn.width
-            height: modelData.label === "" ? Style.space(7)
+            height: modelData.label === "" ? (isToolRow ? Style.space(24) : Style.space(7))
               : (isHeader ? Style.space(20) : Style.space(24))
 
             Rectangle {
               anchors.centerIn: parent
               width: parent.width - Style.space(8)
               height: 1
-              visible: modelData.label === ""
+              visible: modelData.label === "" && !menuRow.isToolRow
               color: Util.alpha(Color.menu.text, 0.15)
             }
 
@@ -3367,7 +3367,7 @@ Item {
 
             Rectangle {
               anchors.fill: parent
-              visible: modelData.label !== "" && !menuRow.isHeader && !menuRow.isArchive
+              visible: modelData.label !== "" && !menuRow.isHeader
               radius: Style.cornerRadius
               color: menuRow.highlighted ? Color.menu.selectedBackground : "transparent"
 
@@ -3466,22 +3466,43 @@ Item {
               }
             }
             Row {
-              anchors.centerIn: parent
-              spacing: Style.space(4)
+              anchors.horizontalCenter: parent.horizontalCenter
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: 0
+              visible: menuRow.isToolRow
               Repeater {
-                model: menuRow.isArchive ? ["7z-ex", "7z-co", "7z-vi"] : []
-                Button {
-                  required property int index
-                  required property string modelData
-                  objectName: "archive-" + archiveTools.actions[index]
-                  text: modelData
-                  tooltipText: ["Extract archive", "Compress selection", "View archive"][index]
-                  fontSize: Style.font.caption
-                  verticalPadding: Style.space(1)
-                  horizontalPadding: Style.space(6)
-                  enabled: archiveTools.allowed(index)
-                  bordered: menuRow.index === root.menuCursor && index === archiveTools.cursor
-                  onClicked: archiveTools.launch(index)
+                model: [
+                  { index: 0, label: "7z-ex", first: true, disabled: !archiveTools.allowed(0) },
+                  { index: 1, label: "7z-co", first: false, disabled: !archiveTools.allowed(1) },
+                  { index: 2, label: "7z-vi", first: false, disabled: !archiveTools.allowed(2) }
+                ]
+                delegate: Row {
+                  required property var modelData
+                  spacing: 0
+                  Text {
+                    textFormat: Text.PlainText
+                    visible: !modelData.first
+                    text: "   |   "
+                    color: Util.alpha(Color.menu.text, 0.4)
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
+                    anchors.verticalCenter: parent.verticalCenter
+                  }
+                  Text {
+                    textFormat: Text.PlainText
+                    text: modelData.label
+                    color: toolItemHover.hovered ? Color.menu.selectedText : Color.menu.text
+                    opacity: modelData.disabled ? 0.35 : 1
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
+                    anchors.verticalCenter: parent.verticalCenter
+                    HoverHandler { id: toolItemHover }
+                    MouseArea {
+                      anchors.fill: parent
+                      enabled: !modelData.disabled
+                      onClicked: archiveTools.launch(modelData.index)
+                    }
+                  }
                 }
               }
             }
