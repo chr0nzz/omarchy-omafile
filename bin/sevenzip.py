@@ -11,6 +11,9 @@ from tarfile import TarInfo, HeaderError
 from pathlib import Path
 
 
+PASSWORD_PROMPTS = ("Enter password:", "Enter password (will not be echoed):")
+
+
 class ArchiveError(ValueError):
     pass
 
@@ -98,7 +101,7 @@ def run(exe, args, event, cwd=None, consume=None, limit=32 << 20, header_only=Fa
                             proc.kill()
                             return
                         buf.extend(chunk)
-                        if stdout and header_only and (re.search(rb"\r?\n----------\r?\n", buf) or b"Enter password (will not be echoed):" in buf):
+                        if stdout and header_only and (re.search(rb"\r?\n----------\r?\n", buf) or any(p.encode() in buf for p in PASSWORD_PROMPTS)):
                             identified.set()
                             proc.kill()
                             return
@@ -212,7 +215,7 @@ def listing(exe, path, event, password="", large=False, warn=None):
                         rows.damaged = True
                 elif diagnostic and line and " = " not in line:
                     notices[line] = True
-                elif line.startswith(("Type = ", "Volumes = ", "Multi-Volume = ")) or "Enter password (will not be echoed):" in line:
+                elif line.startswith(("Type = ", "Volumes = ", "Multi-Volume = ")) or any(p in line for p in PASSWORD_PROMPTS):
                     header.append(line)
                     diagnostic = False
                 else:
@@ -315,7 +318,7 @@ def listing(exe, path, event, password="", large=False, warn=None):
     if stamp(path) != before:
         raise ArchiveError("Archive changed while reading; reopen it")
     multipart = bool(re.search(r"^(?:Volumes = (?!1$)\d+|Multi-Volume = \+)$", header, re.M))
-    protected = "Enter password (will not be echoed):" in header or any(r.get("encrypted") for r in rows.values())
+    protected = any(p in header for p in PASSWORD_PROMPTS) or any(r.get("encrypted") for r in rows.values())
     return kind[1].lower(), rows, before, multipart, protected
 
 
