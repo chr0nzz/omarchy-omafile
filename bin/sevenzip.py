@@ -13,6 +13,7 @@ from pathlib import Path
 
 
 PASSWORD_PROMPTS = ("Enter password:", "Enter password (will not be echoed):")
+_PROGRESS = re.compile(rb"(?:^|[\x08\r\n])\s{0,4}(\d{1,3})% *(?:\d+ *)?(?:([+=!*]) ([^\x08\r\n]*))?")
 
 
 class ArchiveError(ValueError):
@@ -122,7 +123,7 @@ def scratch_dir(parent, prefix):
         release_scratch(made)
 
 
-def run(exe, args, event, cwd=None, consume=None, limit=32 << 20, header_only=False, password="", recover=None, diagnostic=None, stdin=None, stdout=None):
+def run(exe, args, event, cwd=None, consume=None, limit=32 << 20, header_only=False, password="", recover=None, diagnostic=None, stdin=None, stdout=None, progress=None):
     checked(event)
     secret = password.encode("utf-8")
     if len(secret) > 1024 or any(c in secret for c in (0, 10, 13)):
@@ -133,6 +134,17 @@ def run(exe, args, event, cwd=None, consume=None, limit=32 << 20, header_only=Fa
                           SYSTEMROOT=os.environ.get("SYSTEMROOT"), TZ=os.environ.get("TZ")).items() if v}) as proc:
         out, err, overflow, identified = bytearray(), bytearray(), threading.Event(), threading.Event()
         failures = []
+        reported = [None]
+
+        def report(chunk):
+            found = None
+            for scan in _PROGRESS.finditer(chunk):
+                percent = int(scan[1])
+                if percent <= 100:
+                    found = (percent, (scan[3] or b"").decode("utf-8", "replace").strip())
+            if found and found != reported[0]:
+                reported[0] = found
+                progress(found[0], found[1])
 
         def drain(pipe, buf, cap, stdout=False):
             try:
@@ -156,6 +168,11 @@ def run(exe, args, event, cwd=None, consume=None, limit=32 << 20, header_only=Fa
                             proc.kill()
                             return
                         buf.extend(chunk)
+                        if progress is not None:
+                            try:
+                                report(chunk)
+                            except OSError:
+                                pass
                         if stdout and header_only and (re.search(rb"\r?\n----------\r?\n", buf) or any(p.encode() in buf for p in PASSWORD_PROMPTS)):
                             identified.set()
                             proc.kill()
@@ -712,7 +729,7 @@ def directory_page(exe, path, req, event, warn, layer):
                 pages=last+1, total=total, multipart=multi, protected=protected)
 
 
-def process(exe, req, event, conflict, deliver, confirm=None):
+def process(exe, req, event, conflict, deliver, confirm=None, progress=None):
     from sevenzip_layers import dispatch
     notices = []
     def warn(message):
@@ -725,7 +742,7 @@ def process(exe, req, event, conflict, deliver, confirm=None):
             if not confirm(message):
                 raise ArchiveError("Cancelled")
         notices.append(message)
-    result = dispatch(exe, req, event, conflict, deliver, warn)
+    result = dispatch(exe, req, event, conflict, deliver, warn, progress)
     if notices:
         result["warnings"] = notices
     return result
@@ -748,7 +765,7 @@ def read_index(exe, path, event, password, large, warn, layer):
     return index
 
 
-def process_at(exe, req, event, conflict, deliver, warn, original, layer=None):
+def process_at(exe, req, event, conflict, deliver, warn, original, layer=None, progress=None):
     action = req["action"]
     if action == "probe":
         return formats(exe, event)
@@ -940,8 +957,9 @@ def process_at(exe, req, event, conflict, deliver, warn, original, layer=None):
                 return
             remove_members(exe, w, [n for n in removed if not rows[n].get("implicit") and not any(p in removed and not rows[p].get("implicit") for p in parents(n))], event, rows)
             options = opts(kind, req) if create else ["-t" + kind]
-            run(exe, ["a", "-w" + str(w.parent), *options, "-spd", "-ssc", "--", str(w), "."], event, cwd=stage,
-                password=req.get("password","") if create else "")
+            shown = ["-bsp1"] if progress else []
+            run(exe, ["a", "-w" + str(w.parent), *options, *shown, "-spd", "-ssc", "--", str(w), "."], event, cwd=stage,
+                password=req.get("password","") if create else "", progress=progress)
             if not create:
                 updated = listing(exe, w, event)[1]
                 if set(updated) != set(exists):

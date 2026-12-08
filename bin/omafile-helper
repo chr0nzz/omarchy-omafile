@@ -5437,6 +5437,9 @@ def op_sevenzip(req, event):
     def conflict(source, dest, both_dirs, over_folder):
         return resolve_conflict(req_id, event, source, dest, b"", "ask", state, both_dirs, over_folder)
 
+    def progress(percent, current):
+        emit(dict(t="progress", id=req_id, percent=percent, current=current))
+
     class DeliveryReported(Exception):
         pass
 
@@ -5470,7 +5473,7 @@ def op_sevenzip(req, event):
                 return
             ACTIVE_ARCHIVES.add(key)
     try:
-        result = sevenzip.process(sevenzip_program(), req, event, conflict, deliver, confirm)
+        result = sevenzip.process(sevenzip_program(), req, event, conflict, deliver, confirm, progress)
         sevenzip.checked(event)
         send_done(req_id, **result)
     except DeliveryReported:

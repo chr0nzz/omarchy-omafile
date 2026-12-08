@@ -116,7 +116,7 @@ def replace_layer(exe, layer, updated, work, event, threads):
     return packed
 
 
-def move_out(exe, req, event, conflict, deliver, warn, node):
+def move_out(exe, req, event, conflict, deliver, warn, node, progress=None):
     if not node.writable:
         raise z.ArchiveError("This archive chain is read-only; use Copy out")
     with z.scratch_dir(node.root.parent, ".omafile-repack-") as scratch:
@@ -124,7 +124,7 @@ def move_out(exe, req, event, conflict, deliver, warn, node):
         local = work / "current" / node.file.name
         stage_file(node.file, local)
         version = z.stamp(local)
-        result = z.process_at(exe, dict(req, path=str(local)), event, conflict, deliver, warn, node.root)
+        result = z.process_at(exe, dict(req, path=str(local)), event, conflict, deliver, warn, node.root, progress=progress)
         if result.get("errors") or result.get("sourceRetained") or z.stamp(local) == version:
             return result
         layer = node
@@ -145,7 +145,7 @@ def move_out(exe, req, event, conflict, deliver, warn, node):
         return dict(result, rewritten=True)
 
 
-def dispatch(exe, req, event, conflict, deliver, warn):
+def dispatch(exe, req, event, conflict, deliver, warn, progress=None):
     action = req["action"]
     if action == "probe":
         return z.formats(exe, event)
@@ -170,10 +170,10 @@ def dispatch(exe, req, event, conflict, deliver, warn):
             return open_inside(exe, req, event, warn, root, node)
         if node:
             if action == "move":
-                return move_out(exe, req, event, conflict, deliver, warn, node)
+                return move_out(exe, req, event, conflict, deliver, warn, node, progress)
             if action not in ("list", "extract"):
                 raise z.ArchiveError("Choose Copy out or Move out inside a nested archive")
             req = dict(req, path=str(node.file))
-        return z.process_at(exe, req, event, conflict, deliver, warn, root, node)
+        return z.process_at(exe, req, event, conflict, deliver, warn, root, node, progress)
     finally:
         release(node)

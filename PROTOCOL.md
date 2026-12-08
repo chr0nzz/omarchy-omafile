@@ -621,7 +621,7 @@ tool's message. The temporary file is removed on failure.
 
 Operations run off the shell thread and support `cancel`. A password is passed through standard input, never in an argument or setting. Updates use a private working archive and replace the original only on success.
 
-An `archiveWarning` event includes the native or member diagnostic and a `seq`. Reply with `resolve` and `continue`, `continueAll` (this job only), or `cancel`. Completed operations can return `warnings`, `nothingExtracted`, or `sourceRetained` when a partial move copied readable files but left the archive untouched.
+An `archiveWarning` event includes the native or member diagnostic and a `seq`. Reply with `resolve` and `continue`, `continueAll` (this job only), or `cancel`. While 7-Zip writes an archive, `create` and `add` stream `progress` events with `percent` from 0 to 100 and the `current` file it is reading. Completed operations can return `warnings`, `nothingExtracted`, or `sourceRetained` when a partial move copied readable files but left the archive untouched.
 
 ### transcode
 
