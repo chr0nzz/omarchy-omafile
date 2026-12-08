@@ -793,7 +793,7 @@ def process_at(exe, req, event, conflict, deliver, warn, original, layer=None):
     if kind in STREAM_TYPES and (len(sources) != 1 or not sources[0].is_file()):
         raise ArchiveError("This format stores one file; choose 7z, zip or tar for a folder")
     exists = dict((n, r["folder"]) for n, r in rows.items())
-    removed, skipped = set(), 0
+    removed, skipped, omitted = set(), 0, {}
     with tempfile.TemporaryDirectory(prefix=".omafile-input-", dir=path.parent) as tmp:
         stage = Path(tmp)
         def place(src, name, parent_fd=None, chosen=False):
@@ -801,17 +801,20 @@ def process_at(exe, req, event, conflict, deliver, warn, original, layer=None):
             checked(event)
             source = src if parent_fd is None else src.name
             entry = os.stat(source, dir_fd=parent_fd, follow_symlinks=False)
-            link = chosen and stat.S_ISLNK(entry.st_mode)
-            if link:
+            link = stat.S_ISLNK(entry.st_mode)
+            s = entry
+            if link and chosen:
                 try:
                     s = os.stat(source, dir_fd=parent_fd)
                 except OSError:
                     raise ArchiveError("That link has no target: " + str(src))
-            else:
-                s = entry
             folder = stat.S_ISDIR(s.st_mode)
             if not folder and not stat.S_ISREG(s.st_mode):
-                raise ArchiveError("Cannot add a link or special file: " + str(src))
+                if chosen:
+                    raise ArchiveError("Cannot add a special file: " + str(src))
+                skipped += 1
+                omitted.setdefault("link" if link else "special file", []).append(name)
+                return
             member(name)
             if name in exists:
                 choice = conflict(str(src), name, folder and exists[name], exists[name] and not folder)
@@ -864,6 +867,8 @@ def process_at(exe, req, event, conflict, deliver, warn, original, layer=None):
                     or stage.resolve().is_relative_to(source_root)):
                 raise ArchiveError("Cannot include the archive or staging directory in itself")
             place(src, (prefix + "/" if prefix else "") + src.name, None, True)
+        for reason, names in sorted(omitted.items()):
+            warn("Skipping %s (%d): %s" % (reason, len(names), sample_names(names)))
         if not any(stage.iterdir()):
             return dict(skipped=skipped)
         def write(w):

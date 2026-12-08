@@ -37,6 +37,7 @@ C.Popup {
   property int total: 0
   property int generation: 0
   property bool reading: false
+  property bool storing: false
   property var chosen: ({})
   property int anchorIndex: -1
   property int job: 0
@@ -139,6 +140,7 @@ C.Popup {
     const archive = path
     const current = ++generation
     reading = action === "list"
+    storing = action === "create" || action === "add"
     message = "7-Zip: " + action + "…"
     job = service.request(Object.assign({ op: "sevenzip", action: action, path: path, folder: folder, nested: layer ? layer.token : "",
       password: password.visible ? password.text : "" }, fields), {
@@ -384,7 +386,7 @@ C.Popup {
     }
     ColumnLayout {
       visible: !!panel.collision
-      C.Label { Layout.fillWidth: true; textFormat: Text.PlainText; elide: Text.ElideMiddle; text: panel.warningOpen ? "Extract anyway?" : panel.collision ? (panel.collision.folders ? "Choose how folders are handled" : "File exists: " + panel.collision.dest) : "" }
+      C.Label { Layout.fillWidth: true; textFormat: Text.PlainText; elide: Text.ElideMiddle; text: panel.warningOpen ? (panel.storing ? "Add anyway?" : "Extract anyway?") : panel.collision ? (panel.collision.folders ? "Choose how folders are handled" : "File exists: " + panel.collision.dest) : "" }
       RowLayout {
         Repeater {
           model: panel.warningOpen ? [["Continue","continue"],["Continue for all","continueAll"],["Cancel","cancel"]] : panel.collision && panel.collision.folders ? [["Replace (folders)","overwrite"],["Merge (recursive)","merge"]] : [["Replace","overwrite"],["Keep both","rename"],["Skip","skip"]]

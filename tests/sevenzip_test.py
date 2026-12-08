@@ -23,6 +23,8 @@ class ArchiveWorkflow(unittest.TestCase):
         self.archive = self.base / "sample.zip"
         self.exe = os.environ.get("SEVENZIP") or shutil.which("7z")
         self.choice = "overwrite"
+        self.confirm = True
+        self.prompts = []
         self.dest = self.base / "dest"
         self.dest.mkdir()
 
@@ -31,8 +33,11 @@ class ArchiveWorkflow(unittest.TestCase):
             for path in paths:
                 shutil.move(str(path), dest)
             return {}
+        def confirm(message):
+            self.prompts.append(message)
+            return self.confirm
         return z.process(self.exe, dict(path=str(self.archive), action=action, **fields),
-                         threading.Event(), lambda *_: self.choice, deliver)
+                         threading.Event(), lambda *_: self.choice, deliver, confirm)
 
     def file(self, name, text):
         p = self.base / name
@@ -97,25 +102,37 @@ class ArchiveWorkflow(unittest.TestCase):
         self.assertEqual((self.dest / "alias.txt").read_text(encoding="utf-8"), "target")
         self.assertEqual((self.dest / "short" / "note.txt").read_text(encoding="utf-8"), "inside")
 
-    def test_a_link_inside_a_walked_folder_is_refused(self):
+    def test_links_and_special_files_inside_a_walked_folder_are_skipped(self):
         (self.base / "outside").mkdir()
         (self.base / "outside" / "key.txt").write_text("private", encoding="utf-8")
         proj = self.base / "proj"
         proj.mkdir()
         (proj / "own.txt").write_text("mine", encoding="utf-8")
         os.symlink("../outside", str(proj / "lnk"))
-        with self.assertRaisesRegex(z.ArchiveError, "Cannot add a link"):
+        os.mkfifo(str(proj / "pipe"))
+        self.confirm = False
+        with self.assertRaisesRegex(z.ArchiveError, "Cancelled"):
             self.call("create", format="zip", sources=[str(proj)])
         self.assertFalse(self.archive.exists())
+        self.confirm = True
+        self.prompts.clear()
+        result = self.call("create", format="zip", sources=[str(proj)])
+        self.assertEqual(2, result["skipped"])
+        self.assertEqual(["Skipping link (1): proj/lnk", "Skipping special file (1): proj/pipe"], self.prompts)
+        self.call("extract", dest=str(self.dest))
+        self.assertEqual((self.dest / "proj" / "own.txt").read_text(encoding="utf-8"), "mine")
+        self.assertFalse((self.dest / "proj" / "lnk").exists())
 
-    def test_a_chosen_link_loop_is_refused_instead_of_recursing(self):
+    def test_a_chosen_link_loop_stops_at_the_first_link_inside(self):
         proj = self.base / "box" / "proj"
         proj.mkdir(parents=True)
         (proj / "own.txt").write_text("mine", encoding="utf-8")
         os.symlink("..", str(proj / "up"))
-        with self.assertRaisesRegex(z.ArchiveError, "Cannot add a link"):
-            self.call("create", format="zip", sources=[str(proj / "up")])
-        self.assertFalse(self.archive.exists())
+        result = self.call("create", format="zip", sources=[str(proj / "up")])
+        self.assertEqual(1, result["skipped"])
+        self.call("extract", dest=str(self.dest))
+        self.assertEqual((self.dest / "up" / "proj" / "own.txt").read_text(encoding="utf-8"), "mine")
+        self.assertFalse((self.dest / "up" / "proj" / "up").exists())
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Omafile helper requires Linux")
     def test_helper_folder_resolver_and_partial_move(self):
