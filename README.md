@@ -139,7 +139,7 @@ Checked sha-hashes for the example configurations were last verified at 0a814e8 
 
 **How it works:**
 
-Encoding runs locally any js runtime such as Bun or Node.js 18+. **Open links with** defaults to the system handler. Choose an installed application by name or desktop ID, or select **Custom command** for an executable and optional flags. The encoding framework passed as an argument. This setting only affects Linkoder. The source freely remains copyleft in this repository. Take a look at the upstream project's source-code [here](https://github.com/CommanderTurtle/linkoder).
+Encoding runs locally any js runtime such as Bun or Node.js 18+. **Open links with** defaults to the system handler. Choose an installed application by name or desktop ID, or select **Custom command** for an executable and optional flags. The encoding framework passed as an argument. This setting only affects Linkoder. Encoding comes from [CommanderTurtle/linkoder](https://github.com/CommanderTurtle/linkoder); what this repository commits, and under what terms, is spelled out at the end of this section.
 
 **How to use:**
 
@@ -148,6 +148,42 @@ Shift-click copies just the URL fragment. From the keyboard, choose a mode with 
 Click `link` to attempt to open a rich viewer in the browser. `safe` opens an iframe with no network action, unlike the former which also tries to Preview html files. The last option, `make`, will attempt to open a base64+deflated share link with the file, keeping it in as little bytes as possible.
 
 A link over 120,000 bytes is copied in full instead of opened, due to limitations of the linux kernel for piping to argv with over 125k bytes. So, rather than failing, a share hash-code will be copied to clipboard for manual entry. Likewise, for over 1m character links (1MB post-encoding), a timer explicitly prints the non-disruptive failure.
+
+**What ships:**
+
+`bin/linkoding/worker.cjs` and `bin/linkoding/7zz.wasm` are the `dist/` artifacts of [CommanderTurtle/linkoder](https://github.com/CommanderTurtle/linkoder) at `53831176f`, copied unchanged. That repository's README grants the copy: `dist/` may be relicensed under any open license applicable to AGPL, such as MIT, so long as the distribution says where it came from, which is what this paragraph does. Omafile itself stays MIT. The v1 through v4 codecs inside `worker.cjs` come from that same tree, whose viewer pages are the `ln.kr` and `mk.it` hashes noted above.
+
+To rebuild and check the two files, clone that repository at that commit and run:
+
+```text
+bun install --frozen-lockfile
+bun build.mjs --out <this repository>/bin/linkoding
+bun build.mjs --verify
+sha256sum bin/linkoding/worker.cjs bin/linkoding/7zz.wasm
+```
+
+What is committed here hashes to:
+
+```text
+020f4714c4aa01a7bce41bf40f6388141b768a4a3533c47be64dc9a0f1e20227  bin/linkoding/worker.cjs
+e16c6997e2eaa89575c0dd1f305074be629c3f4d87246244d37fd19debc8a285  bin/linkoding/7zz.wasm
+```
+
+`--verify` states those two hashes plus a digest over the encoder sources (`src 7cdfeee61afeea4dde23a0a37bd30aa10b5b3f206edabcae0ef7968d24ace423`), and the same `7zz.wasm` is served at [app/make/wasm/7zz.wasm](https://github.com/CommanderTurtle/orc/blob/main/app/make/wasm/7zz.wasm) for a check that does not depend on this repository.
+
+Notices for everything bundled into those two files, kept in this table instead of a separate text file:
+
+| piece | licence | notice |
+| --- | --- | --- |
+| `7z-wasm` 1.2.0 and `7zz.wasm`, which is 7-Zip 24.09 | LGPL-2.1 with the unRAR restriction | 7-Zip Copyright (C) 1999-2015 Igor Pavlov; all copyrights to the original unRAR code are owned by Alexander Roshal |
+| `jszip` 3.10.2 | MIT or GPL-3.0-or-later, taken here as MIT | Copyright (c) 2009-2016 Stuart Knightley, David Duponchel, Franz Buchinger, António Afonso |
+| `pako` 3.0.2, and `pako` 1.0.11 inside jszip | MIT and Zlib | Copyright (C) 2014-2017 by Vitaly Puzrin and Andrei Tuputcyn |
+| `mime` 4.1.0 | MIT | Copyright (c) 2023 Robert Kieffer |
+| `nanotar` 0.3.0 | MIT | Copyright (c) Pooya Parsa |
+| jszip's promise and stream chain: `lie` 3.3.0, `immediate` 3.0.6, `setimmediate` 1.0.5, `readable-stream` 2.3.8, `string_decoder` 1.1.1, `core-util-is` 1.0.3, `inherits` 2.0.4, `safe-buffer` 5.1.2, `util-deprecate` 1.0.2, `process-nextick-args` 2.0.1, `isarray` 1.0.0 | MIT | Copyright (c) 2014-2018 Calvin Metcalf, Jordan Harband; Copyright (c) 2012 Barnesandnoble.com, llc, Donavon West, Domenic Denicola, Brian Cavalier; Copyright Node.js contributors; Copyright (c) Isaac Z. Schlueter; Copyright (c) Feross Aboukhadijeh; Copyright (c) 2014 Nathan Rajlich; Copyright (c) 2015 Calvin Metcalf |
+| `esbuild` 0.28.2, used for bundling and shipping nothing | MIT | Copyright (c) 2020 Evan Wallace |
+
+Each package's own terms live in its own repository and tarball. `jszip` 3.10.2 is its last release, which is why an older `pako` and `readable-stream` appear next to the pinned ones: the Make envelope deflates through `pako` 3, while jszip's zip internals use the copies they carry.
 
 ### Editing text
 
