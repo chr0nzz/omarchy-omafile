@@ -102,6 +102,34 @@ class ArchiveWorkflow(unittest.TestCase):
         self.assertEqual((self.dest / "alias.txt").read_text(encoding="utf-8"), "target")
         self.assertEqual((self.dest / "short" / "note.txt").read_text(encoding="utf-8"), "inside")
 
+    def test_a_file_name_with_a_backslash_is_archived(self):
+        unit = "system-systemd\\x2dcryptsetup.slice"
+        units = self.base / "units"
+        units.mkdir()
+        (units / unit).write_text("unit", encoding="utf-8")
+        self.call("create", format="zip", sources=[str(units)])
+        self.assertEqual([], self.prompts)
+        rows = [r["path"] for r in self.call("list", folder="units")["rows"]]
+        self.assertIn("units/" + unit, rows)
+        self.call("extract", dest=str(self.dest))
+        self.assertEqual((self.dest / "units" / unit).read_text(encoding="utf-8"), "unit")
+
+    def test_a_file_name_that_cannot_be_a_member_is_skipped(self):
+        deep = self.base / "deep"
+        deep.mkdir()
+        (deep / "plain.txt").write_text("plain", encoding="utf-8")
+        odd = deep / "tab\there.txt"
+        odd.write_text("odd", encoding="utf-8")
+        with self.assertRaisesRegex(z.ArchiveError, "Cannot safely address"):
+            self.call("create", format="zip", sources=[str(odd)])
+        self.assertFalse(self.archive.exists())
+        result = self.call("create", format="zip", sources=[str(deep)])
+        self.assertEqual(1, result["skipped"])
+        self.assertEqual(["Skipping name 7-Zip cannot address (1): deep/tab\\there.txt"], self.prompts)
+        self.call("extract", dest=str(self.dest))
+        self.assertEqual((self.dest / "deep" / "plain.txt").read_text(encoding="utf-8"), "plain")
+        self.assertEqual(["plain.txt"], sorted(p.name for p in (self.dest / "deep").iterdir()))
+
     def test_links_and_special_files_inside_a_walked_folder_are_skipped(self):
         (self.base / "outside").mkdir()
         (self.base / "outside" / "key.txt").write_text("private", encoding="utf-8")

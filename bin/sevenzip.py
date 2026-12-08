@@ -21,7 +21,8 @@ class ArchiveError(ValueError):
 def member(name):
     if os.sep == "\\":
         name = name.replace("\\", "/")
-    if (not name or len(name) > 4096 or name.count("/") > 512 or "\\" in name or re.match(r"^[A-Za-z]:", name)
+    if (not name or len(name) > 4096 or name.count("/") > 512 or (os.sep == "\\" and "\\" in name)
+            or re.match(r"^[A-Za-z]:", name)
             or any(ord(c) < 32 or ord(c) == 127 for c in name)
             or any(p in ("", ".", "..") for p in name.split("/"))):
         raise ArchiveError("Cannot safely address archive member: %r" % name)
@@ -815,7 +816,15 @@ def process_at(exe, req, event, conflict, deliver, warn, original, layer=None):
                 skipped += 1
                 omitted.setdefault("link" if link else "special file", []).append(name)
                 return
-            member(name)
+            try:
+                member(name)
+            except ArchiveError:
+                if chosen:
+                    raise
+                skipped += 1
+                omitted.setdefault("name 7-Zip cannot address",
+                                   []).append(name if name.isprintable() else name.encode("unicode_escape").decode())
+                return
             if name in exists:
                 choice = conflict(str(src), name, folder and exists[name], exists[name] and not folder)
                 if choice == "skip":
