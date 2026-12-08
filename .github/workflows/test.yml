@@ -21,6 +21,9 @@ jobs:
         run: node --test tests/*.test.js
       - name: Python tests
         run: python3 -m unittest discover -s tests -p "*_test.py" -v
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - name: Rebuild the bundled encoder and compare
+        run: bash tests/tst_linkoder_build.sh
       - name: House rules
         run: |
           status=0

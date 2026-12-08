@@ -151,34 +151,31 @@ A link over 120,000 bytes is copied in full instead of opened, due to limitation
 
 **What ships:**
 
-`bin/linkoding/worker.cjs` and `bin/linkoding/7zz.wasm` are the `dist/` artifacts of [CommanderTurtle/linkoder](https://github.com/CommanderTurtle/linkoder) at `53831176f`, copied unchanged. That repository's README grants the copy: `dist/` may be relicensed under any open license applicable to AGPL, such as MIT, so long as the distribution says where it came from, which is what this paragraph does. Omafile itself stays MIT. The v1 through v4 codecs inside `worker.cjs` come from that same tree, whose viewer pages are the `ln.kr` and `mk.it` hashes noted above.
+`bin/linkoding/worker.cjs` and `bin/linkoding/7zz.wasm` are the `dist/` artifacts of [CommanderTurtle/linkoder](https://github.com/CommanderTurtle/linkoder) at `768ae3ba4`, copied unchanged. That repository is AGPL-3.0 and grants the `dist/` it publishes to be relicensed under any open license applicable to AGPL, such as MIT, so long as the distribution says where it came from: `bin/linkoding/LICENSE` carries that notice and attribution for the bundled encoder, and Omafile itself stays MIT under the root `LICENSE`. The v1 through v4 codecs inside `worker.cjs` come from that same tree, whose viewer pages are the `ln.kr` and `mk.it` hashes noted above.
 
-To rebuild and check the two files, clone that repository at that commit and run:
-
-```text
-bun install --frozen-lockfile
-bun build.mjs --out <this repository>/bin/linkoding
-bun build.mjs --verify
-sha256sum bin/linkoding/worker.cjs bin/linkoding/7zz.wasm
-```
-
-What is committed here hashes to:
+To rebuild both files from the pinned sources and compare them against what is committed, clone and cleanup included, run:
 
 ```text
-020f4714c4aa01a7bce41bf40f6388141b768a4a3533c47be64dc9a0f1e20227  bin/linkoding/worker.cjs
-e16c6997e2eaa89575c0dd1f305074be629c3f4d87246244d37fd19debc8a285  bin/linkoding/7zz.wasm
+tests/tst_linkoder_build.sh
 ```
 
-`--verify` states those two hashes plus a digest over the encoder sources (`src 7cdfeee61afeea4dde23a0a37bd30aa10b5b3f206edabcae0ef7968d24ace423`), and the same `7zz.wasm` is served at [app/make/wasm/7zz.wasm](https://github.com/CommanderTurtle/orc/blob/main/app/make/wasm/7zz.wasm) for a check that does not depend on this repository.
+The script clones linkoder at the commit it pins, runs `bun install --frozen-lockfile` and `bun build.mjs`, then checks the rebuilt files against the committed ones and against the hashes below, and removes the clone. It needs `bun`, and `test.yml` runs it on every push so the pair cannot drift. What is committed here hashes to:
+
+```text
+5cc7a0e14c3da529749443ee663f208565aaa26396d5a1f702565dba9b389a52  bin/linkoding/worker.cjs
+423e448df9da108db4807d443a729752651667e06477392fa16545b5277f7caa  bin/linkoding/7zz.wasm
+```
+
+`bun build.mjs --verify` states those two hashes plus a digest over the encoder sources (`src 7cdfeee61afeea4dde23a0a37bd30aa10b5b3f206edabcae0ef7968d24ace423`). `7zz.wasm` is no longer a downloaded package either: linkoder's `wasm/build.sh` rebuilds it from the 7-Zip 26.06 source tarball pinned by sha256 (`a4e374c8f864f51df48c2cfd0e1413ec3b2ea030deae852d6a655402ebb61ac4`) with Emscripten 4.0.10, so every byte shipped here traces back to upstream source rather than to a registry tarball.
 
 Notices for everything bundled into those two files, kept in this table instead of a separate text file:
 
 | piece | licence | notice |
 | --- | --- | --- |
-| `7z-wasm` 1.2.0 and `7zz.wasm`, which is 7-Zip 24.09 | LGPL-2.1 with the unRAR restriction | 7-Zip Copyright (C) 1999-2015 Igor Pavlov; all copyrights to the original unRAR code are owned by Alexander Roshal |
+| `7zz.wasm`, 7-Zip 26.06 built by linkoder from the upstream source tarball, and the WASM loader beside it | LGPL-2.1 with the unRAR restriction | 7-Zip Copyright (C) 1999-2026 Igor Pavlov; all copyrights to the original unRAR code are owned by Alexander Roshal |
 | `jszip` 3.10.2 | MIT or GPL-3.0-or-later, taken here as MIT | Copyright (c) 2009-2016 Stuart Knightley, David Duponchel, Franz Buchinger, António Afonso |
-| `pako` 3.0.2, and `pako` 1.0.11 inside jszip | MIT and Zlib | Copyright (C) 2014-2017 by Vitaly Puzrin and Andrei Tuputcyn |
-| `mime` 4.1.0 | MIT | Copyright (c) 2023 Robert Kieffer |
+| `pako` 3.0.3, and `pako` 1.0.11 inside jszip | MIT and Zlib | Copyright (C) 2014-2017 by Vitaly Puzrin and Andrei Tuputcyn |
+| `mime` 4.1.2 | MIT | Copyright (c) 2023 Robert Kieffer |
 | `nanotar` 0.3.0 | MIT | Copyright (c) Pooya Parsa |
 | jszip's promise and stream chain: `lie` 3.3.0, `immediate` 3.0.6, `setimmediate` 1.0.5, `readable-stream` 2.3.8, `string_decoder` 1.1.1, `core-util-is` 1.0.3, `inherits` 2.0.4, `safe-buffer` 5.1.2, `util-deprecate` 1.0.2, `process-nextick-args` 2.0.1, `isarray` 1.0.0 | MIT | Copyright (c) 2014-2018 Calvin Metcalf, Jordan Harband; Copyright (c) 2012 Barnesandnoble.com, llc, Donavon West, Domenic Denicola, Brian Cavalier; Copyright Node.js contributors; Copyright (c) Isaac Z. Schlueter; Copyright (c) Feross Aboukhadijeh; Copyright (c) 2014 Nathan Rajlich; Copyright (c) 2015 Calvin Metcalf |
 | `esbuild` 0.28.2, used for bundling and shipping nothing | MIT | Copyright (c) 2020 Evan Wallace |
