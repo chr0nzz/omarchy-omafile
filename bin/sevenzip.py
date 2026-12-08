@@ -796,21 +796,22 @@ def process_at(exe, req, event, conflict, deliver, warn, original, layer=None):
     removed, skipped = set(), 0
     with tempfile.TemporaryDirectory(prefix=".omafile-input-", dir=path.parent) as tmp:
         stage = Path(tmp)
-        def place(src, name, parent_fd=None):
+        def place(src, name, parent_fd=None, chosen=False):
             nonlocal skipped
             checked(event)
             source = src if parent_fd is None else src.name
             entry = os.stat(source, dir_fd=parent_fd, follow_symlinks=False)
-            link = stat.S_ISLNK(entry.st_mode)
-            s = entry
+            link = chosen and stat.S_ISLNK(entry.st_mode)
             if link:
                 try:
                     s = os.stat(source, dir_fd=parent_fd)
                 except OSError:
                     raise ArchiveError("That link has no target: " + str(src))
+            else:
+                s = entry
             folder = stat.S_ISDIR(s.st_mode)
             if not folder and not stat.S_ISREG(s.st_mode):
-                raise ArchiveError("Cannot add a special file: " + str(src))
+                raise ArchiveError("Cannot add a link or special file: " + str(src))
             member(name)
             if name in exists:
                 choice = conflict(str(src), name, folder and exists[name], exists[name] and not folder)
@@ -841,10 +842,10 @@ def process_at(exe, req, event, conflict, deliver, warn, original, layer=None):
                 if os.listdir in os.supports_fd:
                     with checked_handle(source, parent_fd, s, os.O_RDONLY | os.O_DIRECTORY, link) as fd:
                         for child in sorted(os.listdir(fd)):
-                            place(src / child, name + "/" + child, fd)
+                            place(src / child, name + "/" + child, fd, False)
                 else:
                     for child in sorted(src.iterdir()):
-                        place(child, name + "/" + child.name)
+                        place(child, name + "/" + child.name, None, False)
             else:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 if link:
@@ -862,7 +863,7 @@ def process_at(exe, req, event, conflict, deliver, warn, original, layer=None):
             if (src == path or (not create and path.resolve().is_relative_to(source_root))
                     or stage.resolve().is_relative_to(source_root)):
                 raise ArchiveError("Cannot include the archive or staging directory in itself")
-            place(src, (prefix + "/" if prefix else "") + src.name)
+            place(src, (prefix + "/" if prefix else "") + src.name, None, True)
         if not any(stage.iterdir()):
             return dict(skipped=skipped)
         def write(w):

@@ -85,6 +85,38 @@ class ArchiveWorkflow(unittest.TestCase):
             self.call("add", sources=[str(self.base)])
         self.assertEqual(self.archive.read_bytes(), before)
 
+    def test_a_chosen_link_is_archived_as_its_target(self):
+        os.symlink(self.file("real.txt", "target"), str(self.base / "alias.txt"))
+        folder = self.base / "src"
+        folder.mkdir()
+        (folder / "note.txt").write_text("inside", encoding="utf-8")
+        os.symlink(str(folder), str(self.base / "short"))
+        self.call("create", format="zip",
+                  sources=[str(self.base / "alias.txt"), str(self.base / "short")])
+        self.call("extract", dest=str(self.dest))
+        self.assertEqual((self.dest / "alias.txt").read_text(encoding="utf-8"), "target")
+        self.assertEqual((self.dest / "short" / "note.txt").read_text(encoding="utf-8"), "inside")
+
+    def test_a_link_inside_a_walked_folder_is_refused(self):
+        (self.base / "outside").mkdir()
+        (self.base / "outside" / "key.txt").write_text("private", encoding="utf-8")
+        proj = self.base / "proj"
+        proj.mkdir()
+        (proj / "own.txt").write_text("mine", encoding="utf-8")
+        os.symlink("../outside", str(proj / "lnk"))
+        with self.assertRaisesRegex(z.ArchiveError, "Cannot add a link"):
+            self.call("create", format="zip", sources=[str(proj)])
+        self.assertFalse(self.archive.exists())
+
+    def test_a_chosen_link_loop_is_refused_instead_of_recursing(self):
+        proj = self.base / "box" / "proj"
+        proj.mkdir(parents=True)
+        (proj / "own.txt").write_text("mine", encoding="utf-8")
+        os.symlink("..", str(proj / "up"))
+        with self.assertRaisesRegex(z.ArchiveError, "Cannot add a link"):
+            self.call("create", format="zip", sources=[str(proj / "up")])
+        self.assertFalse(self.archive.exists())
+
     @unittest.skipUnless(sys.platform.startswith("linux"), "Omafile helper requires Linux")
     def test_helper_folder_resolver_and_partial_move(self):
         handler = runpy.run_path(str(Path(z.__file__).with_name("omafile-helper")))["op_sevenzip"]
