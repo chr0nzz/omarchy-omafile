@@ -36,7 +36,7 @@ def release(node):
             if node.uses:
                 return
         try:
-            node.storage.cleanup()
+            z.release_scratch(node.storage)
         except OSError:
             release(node.parent)
             raise
@@ -68,7 +68,7 @@ def open_inside(exe, req, event, warn, root, parent):
     member = z.member(req["member"])
     if member not in rows or rows[member]["folder"] or rows[member].get("special"):
         raise z.ArchiveError("Select a regular archive member to open inside")
-    storage = tempfile.TemporaryDirectory(prefix=".omafile-inside-", dir=root.parent)
+    storage = z.claim_scratch(root.parent, ".omafile-inside-")
     try:
         files = Path(storage.name) / "files"
         z.unpack(exe, source, rows, [member], files, event, z.thread_switch(req.get("threads")), password, warn)
@@ -89,7 +89,7 @@ def open_inside(exe, req, event, warn, root, parent):
                 parent.uses += 1
         return dict(nested=token, writable=writable)
     except BaseException:
-        storage.cleanup()
+        z.release_scratch(storage)
         raise
 
 
@@ -119,7 +119,7 @@ def replace_layer(exe, layer, updated, work, event, threads):
 def move_out(exe, req, event, conflict, deliver, warn, node):
     if not node.writable:
         raise z.ArchiveError("This archive chain is read-only; use Copy out")
-    with tempfile.TemporaryDirectory(prefix=".omafile-repack-", dir=node.root.parent) as scratch:
+    with z.scratch_dir(node.root.parent, ".omafile-repack-") as scratch:
         work = Path(scratch)
         local = work / "current" / node.file.name
         stage_file(node.file, local)

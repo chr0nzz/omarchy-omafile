@@ -2,9 +2,11 @@ import os
 from pathlib import Path
 import runpy
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
+import time
 import tarfile
 import unittest
 import zipfile
@@ -12,6 +14,41 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 import sevenzip as z
+
+
+class ScratchReaping(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.base = Path(self.temp.name)
+
+    def test_a_scratch_folder_left_by_a_stopped_helper_is_reaped(self):
+        stopped = subprocess.Popen(["true"])
+        stopped.wait()
+        gone = self.base / (".omafile-input-%d-deadbeef" % stopped.pid)
+        (gone / "inner").mkdir(parents=True)
+        (gone / "inner" / "held").write_text("left behind", encoding="utf-8")
+        other = self.base / (".omafile-7z-%d-alive000" % os.getppid())
+        other.mkdir()
+        with z.scratch_dir(self.base, ".omafile-input-") as made:
+            self.assertTrue(Path(made).is_dir())
+            self.assertFalse(gone.exists())
+            self.assertTrue(other.exists())
+        self.assertFalse(Path(made).exists())
+        self.assertTrue(other.exists())
+
+    def test_a_scratch_folder_forgotten_by_this_helper_is_reaped(self):
+        forgotten = self.base / (".omafile-7z-%d-olde1100" % os.getpid())
+        forgotten.mkdir()
+        moment = time.time() - 600
+        os.utime(forgotten, (moment, moment))
+        busy = self.base / (".omafile-7z-%d-fresh000" % os.getpid())
+        busy.mkdir()
+        with z.scratch_dir(self.base, ".omafile-input-") as made:
+            self.assertIn(str(self.base), made)
+            self.assertFalse(forgotten.exists())
+            self.assertTrue(busy.exists())
+        self.assertTrue(busy.exists())
 
 
 @unittest.skipUnless(os.environ.get("SEVENZIP") or shutil.which("7z"), "7zip required")

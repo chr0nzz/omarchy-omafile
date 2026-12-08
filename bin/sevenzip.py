@@ -5,6 +5,7 @@ import stat
 import subprocess
 import tempfile
 import threading
+import time
 import zlib
 from contextlib import contextmanager
 from tarfile import TarInfo, HeaderError
@@ -67,6 +68,58 @@ def copy_snapshot(name, parent_fd, expected, target, event, follow=False):
             raise ArchiveError("Source changed while preparing archive")
     target.chmod(stat.S_IMODE(expected.st_mode) & 0o777)
     os.utime(target, ns=(expected.st_atime_ns, expected.st_mtime_ns))
+
+
+_scratch_name = re.compile(r"^\.omafile-(?:7z|input|inside|repack|extract)-(\d+)-")
+_scratch_live = set()
+_scratch_lock = threading.Lock()
+
+
+def _abandoned(entry):
+    found = _scratch_name.match(entry.name)
+    if not found or entry.name in _scratch_live:
+        return False
+    pid = int(found[1])
+    if pid != os.getpid():
+        try:
+            os.kill(pid, 0)
+            return False
+        except ProcessLookupError:
+            return True
+        except OSError:
+            return False
+    try:
+        return time.time() - entry.stat().st_mtime > 120
+    except OSError:
+        return False
+
+
+def claim_scratch(parent, prefix):
+    for entry in parent.iterdir():
+        if _abandoned(entry):
+            shutil.rmtree(entry, ignore_errors=True)
+    made = tempfile.TemporaryDirectory(prefix=prefix + str(os.getpid()) + "-", dir=parent, ignore_cleanup_errors=True)
+    made.omafile_tag = Path(made.name).name
+    with _scratch_lock:
+        _scratch_live.add(made.omafile_tag)
+    return made
+
+
+def release_scratch(made):
+    tag = getattr(made, "omafile_tag", "")
+    with _scratch_lock:
+        _scratch_live.discard(tag)
+    made.omafile_tag = ""
+    made.cleanup()
+
+
+@contextmanager
+def scratch_dir(parent, prefix):
+    made = claim_scratch(parent, prefix)
+    try:
+        yield made.name
+    finally:
+        release_scratch(made)
 
 
 def run(exe, args, event, cwd=None, consume=None, limit=32 << 20, header_only=False, password="", recover=None, diagnostic=None, stdin=None, stdout=None):
@@ -559,7 +612,7 @@ def wrapped_tar(archive, payload):
 
 
 def edit(exe, path, version, kind, event, update):
-    with tempfile.TemporaryDirectory(prefix=".omafile-7z-", dir=path.parent) as d:
+    with scratch_dir(path.parent, ".omafile-7z-") as d:
         working = Path(d) / ("edit." + kind)
         if version is not None:
             if stamp(path) != version:
@@ -745,7 +798,7 @@ def process_at(exe, req, event, conflict, deliver, warn, original, layer=None):
             raise ArchiveError("Select members to move")
         threads = thread_switch(req.get("threads"))
         password = req.get("password", "")
-        with tempfile.TemporaryDirectory(prefix=".omafile-extract-", dir=dest) as tmp:
+        with scratch_dir(dest, ".omafile-extract-") as tmp:
             work = Path(tmp)
             stage = work / "files"
             extracted = unpack(exe, path, rows, names, stage, event, threads, password, warn)
@@ -795,7 +848,7 @@ def process_at(exe, req, event, conflict, deliver, warn, original, layer=None):
         raise ArchiveError("This format stores one file; choose 7z, zip or tar for a folder")
     exists = dict((n, r["folder"]) for n, r in rows.items())
     removed, skipped, omitted = set(), 0, {}
-    with tempfile.TemporaryDirectory(prefix=".omafile-input-", dir=path.parent) as tmp:
+    with scratch_dir(path.parent, ".omafile-input-") as tmp:
         stage = Path(tmp)
         def place(src, name, parent_fd=None, chosen=False):
             nonlocal skipped
