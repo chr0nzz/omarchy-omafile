@@ -35,6 +35,7 @@
       "defaultView": "list",
       "rememberFolderViews": true,
       "extractOnOpen": false,
+      "sevenZipEnabled": false,
       "editorAutoSave": false,
       "lnkrEnabled": false,
       "lnkrVariant": "v3",
@@ -166,6 +167,12 @@
         "key": "editorAutoSave",
         "type": "boolean",
         "label": "Text editor saves automatically",
+        "defaultValue": false
+      },
+      {
+        "key": "sevenZipEnabled",
+        "type": "boolean",
+        "label": "Show 7-Zip archive tools",
         "defaultValue": false
       },
       {

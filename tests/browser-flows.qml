@@ -1987,6 +1987,8 @@ ShellRoot {
         var rows = browser.browsingRows()
         compare(rows[rows.length - 1].key, "extractOnOpen")
         compare(rows[rows.length - 1].fallback, false)
+        compare(browser.settingsSections().map(function (s) { return s.key }),
+          ["opening", "browsing", "view", "deleting", "commands", "linkoder", "bar", "drives", "sevenzip"])
         browser.closeDialog()
       }
 
