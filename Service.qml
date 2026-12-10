@@ -34,6 +34,7 @@ Item {
   property real trashBytes: 0
   property bool uiVisible: false
   property var recent: []
+  signal recentHistoryChanged()
   property var pinned: []
   property var bookmarkLabels: ({})
   property bool bookmarksMigrated: false
@@ -527,6 +528,20 @@ Item {
     return request({ op: "recent", limit: 200 }, {
       onData: function (m) { if (m.t === "entries" && onChunk) onChunk(m.c) },
       onDone: onDone,
+      onError: onError
+    })
+  }
+
+  function forgetRecent(paths, onDone, onError) {
+    var all = paths === null
+    if (!all && (!paths || !paths.length)) return
+    return request(all ? { op: "forgetrecent", all: true } : { op: "forgetrecent", paths: paths }, {
+      onDone: function (m) {
+        root.recent = all ? [] : root.recent.filter(p => paths.indexOf(p) < 0)
+        root.saveSoon()
+        root.recentHistoryChanged()
+        if (onDone) onDone(m)
+      },
       onError: onError
     })
   }

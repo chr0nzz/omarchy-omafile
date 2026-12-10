@@ -68,7 +68,17 @@ QtObject {
     Qt.callLater(function () { onChunk(mock.files); onDone({ total: mock.files.length }) })
     return 1
   }
-  function listRecent(onChunk, onDone, onError) { Qt.callLater(function () { onDone({ total: 0 }) }); return 2 }
+  property var recentItems: []
+  signal recentHistoryChanged()
+  function listRecent(onChunk, onDone, onError) {
+    Qt.callLater(function () { onChunk(recentItems.slice()); onDone({ total: recentItems.length }) }); return 2
+  }
+  function forgetRecent(paths, onDone, onError) {
+    record("forgetRecent", [paths])
+    recentItems = paths === null ? [] : recentItems.filter(row => paths.indexOf(row[6]) < 0)
+    recentHistoryChanged()
+    onDone({})
+  }
   property var watchCallback: null
   function watchDirectory(path, onChanged) { watchCallback = onChanged; return 3 }
   function unwatch() {}
