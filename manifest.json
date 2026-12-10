@@ -35,7 +35,14 @@
       "defaultView": "list",
       "rememberFolderViews": true,
       "extractOnOpen": false,
+      "sevenZipEnabled": false,
       "editorAutoSave": false,
+      "lnkrEnabled": false,
+      "lnkrVariant": "v3",
+      "lnkrLauncher": "",
+      "lnkrLauncherCommand": "",
+      "lnkrLinkBase": "",
+      "lnkrMakeBase": "",
       "dropAction": "auto",
       "viewScale": 1,
       "terminal": "",
@@ -121,9 +128,51 @@
         "defaultValue": true
       },
       {
+        "key": "lnkrEnabled",
+        "type": "boolean",
+        "label": "Show Linkoder actions for files",
+        "defaultValue": false
+      },
+      {
+        "key": "lnkrLauncher",
+        "type": "string",
+        "label": "Linkoder launcher: empty for system default, app:<desktop ID>, or command",
+        "defaultValue": ""
+      },
+      {
+        "key": "lnkrLauncherCommand",
+        "type": "string",
+        "label": "Custom Linkoder executable and flags",
+        "defaultValue": ""
+      },
+      {
+        "key": "lnkrVariant",
+        "type": "string",
+        "label": "Link codec: v1, v2, v3 or v4",
+        "defaultValue": "v3"
+      },
+      {
+        "key": "lnkrLinkBase",
+        "type": "string",
+        "label": "Link viewer URL",
+        "defaultValue": ""
+      },
+      {
+        "key": "lnkrMakeBase",
+        "type": "string",
+        "label": "Make viewer URL",
+        "defaultValue": ""
+      },
+      {
         "key": "editorAutoSave",
         "type": "boolean",
         "label": "Text editor saves automatically",
+        "defaultValue": false
+      },
+      {
+        "key": "sevenZipEnabled",
+        "type": "boolean",
+        "label": "Show 7-Zip archive tools",
         "defaultValue": false
       },
       {

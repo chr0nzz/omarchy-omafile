@@ -19,6 +19,7 @@ Item {
 
   property bool pickerWindow: false
   property var pickerRequest: null
+  Linkoder { id: linkoder; browser: root }
 
   property bool split: false
   property int activeSide: 0
@@ -38,7 +39,8 @@ Item {
   property string settingsSection: "opening"
   readonly property real viewScale: clampViewScale(service ? service.settingNow("viewScale", 1) : 1)
   property var pendingDrop: null
-  onMenuOpenChanged: if (!menuOpen) pendingDrop = null
+  onMenuOpenChanged: { if (!menuOpen) pendingDrop = null; Qt.callLater(checkArchiveEntry) }
+  onMenuEntryChanged: Qt.callLater(checkArchiveEntry)
   property bool menuOpen: false
   property int menuCursor: -1
   property var menuActions: []
@@ -51,6 +53,62 @@ Item {
   property var menuEntry: null
   property string menuKind: ""
   property string statusText: ""
+  readonly property bool sevenEnabled: !!service && boolSetting("sevenZipEnabled", false)
+  property var sevenFormats: ({})
+  property var sevenExtensions: []
+  property string sevenStatus: ""
+  property int sevenGeneration: 0
+  property int sevenProbe: 0
+  property string sevenReadablePath: ""
+  function checkArchiveEntry() {
+    if (sevenProbe && service) service.cancel(sevenProbe)
+    sevenProbe = 0; sevenReadablePath = ""
+    sevenCursor = 1
+    if (!menuOpen || menuKind !== "" || !sevenEnabled || !sevenExtensions.length || picking || !menuEntry || menuEntry.isDir || menuEntry.isBroken || menuEntry.isLink) return
+    const entries = compressTargets(menuEntry)
+    if (entries.length !== 1) return
+    const path = menuEntry.path
+    sevenProbe = service.request({op:"sevenzip", action:"identify", path:path}, {
+      onDone: m => {
+        if (m.id !== sevenProbe) return
+        sevenProbe = 0; sevenReadablePath = m.readable ? path : ""; refreshEntryMenu()
+      },
+      onError: m => { if (m.id === sevenProbe) sevenProbe = 0 }
+    })
+  }
+  onSevenEnabledChanged: Qt.callLater(probeSeven)
+  function probeSeven() {
+    const generation = ++sevenGeneration
+    sevenFormats = ({}); sevenExtensions = []; sevenStatus = ""
+    if (!sevenEnabled) return
+    service.request({op: "sevenzip", action: "probe"}, {
+      onDone: m => { if (generation === sevenGeneration) { sevenFormats = m.formats; sevenExtensions = m.extensions; archivePanel.streamFormats = m.streams || []; refreshEntryMenu(); checkArchiveEntry() } },
+      onError: m => { if (generation === sevenGeneration) sevenStatus = m.message }
+    })
+  }
+  function sevenAction(action) {
+    const targets = compressTargets(menuEntry)
+    if (!targets.length || !pickAllows(action === "create" ? "compress" : "extract")) return
+    closeMenu()
+    archivePanel.start(action, targets)
+  }
+  readonly property bool sevenAvailable: sevenEnabled && Object.keys(sevenFormats).length > 0
+  property int sevenCursor: 1
+  readonly property var sevenActions: ["extract", "create", "view"]
+  function sevenAllowed(index) {
+    return index === 1 || (!!sevenReadablePath && !!menuEntry && menuEntry.path === sevenReadablePath)
+  }
+  function sevenLaunch(index) {
+    if (!sevenAvailable || picking || !sevenAllowed(index)) return
+    const targets = compressTargets(menuEntry)
+    if (!targets.length || (index !== 1 && targets.length !== 1)) return
+    closeMenu()
+    archivePanel.start(sevenActions[index], targets)
+  }
+  ArchivePanel {
+    id: archivePanel
+    browser: root
+  }
   property bool transfersOpen: false
   property bool transfersMinimized: false
   property bool transfersAutoOpened: false
@@ -411,6 +469,7 @@ Item {
   }
 
   Component.onDestruction: {
+    if (sevenProbe && service) service.cancel(sevenProbe)
     if (pickerRequest) answerPick({ ok: false })
   }
 
@@ -1492,6 +1551,16 @@ Item {
       var inTrash = Model.isTrashPath(entry.path, trashRoot())
       if (!inTrash && Model.textEditable(entry))
         items.push({ key: "edittext", label: "Edit", glyph: Icons.actionGlyph("rename"), hint: "Ctrl+E" })
+      if (linkoder.canLink(entry))
+        items.push({ key: "linkoder", kind: "linkoder", label: "", glyph: "" })
+      if (!picking && sevenEnabled && sevenExtensions.length) {
+        const targets = compressTargets(entry)
+        if (targets.length) {
+          const single = targets.length === 1 && !entry.isDir && !entry.isBroken && !entry.isLink
+          const readable = single && sevenReadablePath === entry.path
+          items.push({ key: "sevenzip", label: "", kind: "sevenzip", readable: readable })
+        }
+      }
       if (entry.isDir)
         items.push({ key: "opentab", label: "Open in new tab", glyph: Icons.actionGlyph("add"), hint: "Ctrl+Enter" })
       else
@@ -1795,6 +1864,7 @@ Item {
     })
   }
   function runAction(key) {
+    if (key === "sevenzip") { sevenLaunch(sevenCursor); return }
     if (key.indexOf("drop:") === 0) {
       var drop = pendingDrop
       var action = key.substring(5)
@@ -1806,6 +1876,7 @@ Item {
       runZoom(key.substring(5))
       return
     }
+    if (key === "linkoder") { linkoder.launch(linkoder.cursor, shiftHeld); return }
     if (key.indexOf("place:") === 0) {
       var row = menuEntry
       menuOpen = false
@@ -2388,21 +2459,67 @@ Item {
   }
 
   function closeMenu() {
+    linkoder.cursor = 0
     menuOpen = false
     menuKind = ""
     menuCursor = -1
     keyCatcher.forceActiveFocus()
   }
 
+  property int toolChoice: -1
+  onMenuCursorChanged: toolChoice = -1
+
+  function isToolItem(item) {
+    return !!item && (item.kind === "linkoder" || item.kind === "sevenzip")
+  }
+
+  function toolAllowed(item, index) {
+    return item.kind === "sevenzip" ? sevenAllowed(index) : true
+  }
+
+  function firstToolChoice(item) {
+    for (var spread = 0; spread < 3; spread++) {
+      var low = 1 - spread, high = 1 + spread
+      if (low >= 0 && toolAllowed(item, low)) return low
+      if (high <= 2 && toolAllowed(item, high)) return high
+    }
+    return -1
+  }
+
+  function stepToolChoice(item, direction) {
+    if (toolChoice < 0) { toolChoice = firstToolChoice(item); return }
+    for (var step = 0; step < 3; step++) {
+      toolChoice = (toolChoice + direction + 3) % 3
+      if (toolAllowed(item, toolChoice)) return
+    }
+  }
+
+  function toolOptionCount(item) {
+    var count = 0
+    for (var i = 0; i < 3; i++) if (toolAllowed(item, i)) count++
+    return count
+  }
+
+  function runToolChoice(item, copyOnly) {
+    if (toolChoice < 0) {
+      toolChoice = firstToolChoice(item)
+      if (toolOptionCount(item) > 1) return
+    }
+    if (toolChoice < 0 || !toolAllowed(item, toolChoice)) return
+    if (item.kind === "sevenzip") { sevenCursor = toolChoice; sevenLaunch(toolChoice); return }
+    linkoder.cursor = toolChoice
+    linkoder.launch(linkoder.cursor, copyOnly)
+  }
+
   function firstMenuIndex() {
     for (var i = 0; i < menuActions.length; i++)
-      if (menuActions[i].label !== "" && !menuActions[i].disabled) return i
+      if ((menuActions[i].label !== "" || isToolItem(menuActions[i])) && !menuActions[i].disabled) return i
     return -1
   }
 
   function lastMenuIndex() {
     for (var i = menuActions.length - 1; i >= 0; i--)
-      if (menuActions[i].label !== "" && !menuActions[i].disabled) return i
+      if ((menuActions[i].label !== "" || isToolItem(menuActions[i])) && !menuActions[i].disabled) return i
     return -1
   }
 
@@ -2414,14 +2531,16 @@ Item {
       if (index < 0) index = menuActions.length - 1
       if (index >= menuActions.length) index = 0
       var item = menuActions[index]
-      if (item.label !== "" && !item.disabled) { menuCursor = index; return }
+      if ((item.label !== "" || isToolItem(item)) && !item.disabled) { menuCursor = index; return }
     }
   }
 
   function activateMenuCursor() {
     if (menuCursor < 0 || menuCursor >= menuActions.length) return
     var item = menuActions[menuCursor]
-    if (!item || item.label === "" || item.disabled) return
+    if (!item || item.disabled) return
+    if (isToolItem(item)) { runToolChoice(item, false); return }
+    if (item.label === "") return
     if (item.kind === "zoom") {
       runAction(item.key)
       return
@@ -2541,6 +2660,17 @@ Item {
   }
 
   function handleMenuKey(event) {
+    if (menuCursor >= 0 && isToolItem(menuActions[menuCursor])) {
+      var tool = menuActions[menuCursor]
+      if (event.key === Qt.Key_Left || event.key === Qt.Key_Right) {
+        stepToolChoice(tool, event.key === Qt.Key_Right ? 1 : -1)
+        return true
+      }
+      if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+        runToolChoice(tool, !!(event.modifiers & Qt.ShiftModifier))
+        return true
+      }
+    }
     if (event.key === Qt.Key_Escape) { closeMenu(); return true }
     if (event.key === Qt.Key_Down) { moveMenuCursor(1); return true }
     if (event.key === Qt.Key_Up) { moveMenuCursor(-1); return true }
@@ -3354,17 +3484,19 @@ Item {
             required property int index
             readonly property bool isHeader: modelData.kind === "header"
             readonly property bool isZoom: modelData.kind === "zoom"
+            readonly property bool isSeven: modelData.kind === "sevenzip"
+            readonly property bool isToolRow: modelData.kind === "linkoder" || isSeven
             readonly property bool highlighted: !modelData.disabled && !isHeader
               && (root.menuCursor === index || (itemHover.hovered && !isZoom))
             width: menuColumn.width
-            height: modelData.label === "" ? Style.space(7)
+            height: modelData.label === "" ? (isToolRow ? Style.space(24) : Style.space(7))
               : (isHeader ? Style.space(20) : Style.space(24))
 
             Rectangle {
               anchors.centerIn: parent
               width: parent.width - Style.space(8)
               height: 1
-              visible: modelData.label === ""
+              visible: modelData.label === "" && !menuRow.isToolRow
               color: Util.alpha(Color.menu.text, 0.15)
             }
 
@@ -3476,6 +3608,59 @@ Item {
                       anchors.fill: parent
                       enabled: !parent.atLimit
                       onClicked: root.runZoom(modelData.action)
+                    }
+                  }
+                }
+              }
+            }
+            Row {
+              anchors.horizontalCenter: parent.horizontalCenter
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: 0
+              visible: menuRow.isToolRow
+              Repeater {
+                model: menuRow.isSeven ? [
+                  { mode: "extract", label: "7z-ex", first: true, disabled: !menuRow.modelData.readable },
+                  { mode: "create", label: "7z-co", first: false },
+                  { mode: "view", label: "7z-vi", first: false, disabled: !menuRow.modelData.readable }
+                ] : [
+                  { index: 0, label: "link", first: true },
+                  { index: 1, label: "safe", first: false },
+                  { index: 2, label: "make", first: false }
+                ]
+                delegate: Row {
+                  required property var modelData
+                  required property int index
+                  spacing: 0
+                  Text {
+                    textFormat: Text.PlainText
+                    visible: !modelData.first
+                    text: "   |   "
+                    color: Util.alpha(Color.menu.text, 0.4)
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
+                    anchors.verticalCenter: parent.verticalCenter
+                  }
+                  Text {
+                    textFormat: Text.PlainText
+                    text: modelData.label
+                    color: toolItemHover.hovered || (root.menuCursor === menuRow.index
+                      && (root.toolChoice === index
+                        || (root.toolChoice < 0 && root.toolAllowed(menuRow.modelData, index))))
+                      ? Color.menu.selectedText : Color.menu.text
+                    opacity: modelData.disabled ? 0.35 : 1
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
+                    anchors.verticalCenter: parent.verticalCenter
+                    HoverHandler { id: toolItemHover }
+                    MouseArea {
+                      anchors.fill: parent
+                      enabled: !modelData.disabled
+                      onClicked: function (mouse) {
+                        var copyOnly = (mouse.modifiers & Qt.ShiftModifier) !== 0
+                        if (menuRow.isSeven) root.sevenAction(modelData.mode)
+                        else linkoder.launch(modelData.index, copyOnly)
+                      }
                     }
                   }
                 }
@@ -4423,6 +4608,12 @@ Item {
                   }
                 }
 
+                Loader {
+                  width: settingsColumn.width
+                  active: root.dialogMode === "settings" && root.settingsSection === "linkoder"
+                  visible: active
+                  sourceComponent: LinkoderSettings { browser: root }
+                }
                 Column {
                   width: settingsColumn.width
                   spacing: Style.space(4)
@@ -4580,6 +4771,17 @@ Item {
                     color: Util.alpha(Color.popups.text, 0.5)
                     font.family: Style.font.family
                     font.pixelSize: Style.font.caption
+                  }
+                }
+                Column {
+                  width: settingsColumn.width
+                  visible: root.settingsSection === "sevenzip"
+                  Toggle {
+                    width: parent.width
+                    label: "Enable 7-Zip"
+                    description: root.sevenStatus || "Browse, extract and create archives with the installed 7zip package"
+                    checked: root.sevenEnabled
+                    onClicked: root.applySettingNow("sevenZipEnabled", !checked)
                   }
                 }
               }
@@ -5097,8 +5299,10 @@ Item {
       { key: "view", label: "View size" },
       { key: "deleting", label: "Deleting" },
       { key: "commands", label: "Commands" },
+      { key: "linkoder", label: "Linkoder" },
       { key: "bar", label: "Bar and trash" },
-      { key: "drives", label: "Drives" }
+      { key: "drives", label: "Drives" },
+      { key: "sevenzip", label: "7-Zip" }
     ]
   }
 

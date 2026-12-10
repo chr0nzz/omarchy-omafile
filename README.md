@@ -115,7 +115,78 @@ Right click an archive and choose **Extract here** to extract it next to itself.
 
 To make an archive, select files or folders, right click and choose **Compress…**. Name it and pick a format: `.zip` opens anywhere, `.tar.xz` and `.tar.gz` suit Linux and macOS, and `.7z` is the smallest but needs 7-Zip on Windows. The archive is made next to the items, shows in the Transfers panel with a cancel button, and is selected when it is done. An existing file with the same name is never replaced: the new archive gets a number.
 
+For more control, install the Arch `7zip` package and enable **7-Zip archive tools** in Settings under Browsing. Right click a selection for **7z-ex** (extract), **7z-co** (compress) or **7z-vi** (view). View browses member names and metadata without extracting anything. Use **ripgrep** to find names below the current folder, Ctrl or Shift to select members, and **Copy out** or **Move out** to send them to a folder. Paste asks before adding clipboard files. Protected and multipart archives are read-only. Leave compression options at Default to use 7-Zip's own settings. While an archive is being written, the panel shows 7-Zip's percentage and names the file it is reading.
+
+**Extract here** and **Compress…** keep their standard behavior. The separate **7z-ex** action asks for the destination, password and CPU threads before it starts. Zero lets 7-Zip choose. For a recoverable warning, choose **Continue**, **Continue for all** (this job), or **Cancel**. Unreadable files are skipped, and so are links and special files met inside a folder being compressed: the archive holds the real files and the panel names what was left out.
+
+Extracting a whole `.tar.gz` opens both layers. In the viewer, **Copy out** keeps the selected TAR or ZIP member intact; **Open inside** or double-click browses it. The up arrow returns to the wrapper. **Move out** updates writable layers back to the original archive after delivery. Scratch files stay beside the archive or extraction destination.
+
 Right click a picture or video, or several, and choose **Transcode…** to make a copy for sharing, with the same presets as Omarchy's `omarchy transcode`. Pictures become JPG, PNG, WebP, AVIF or JPEG XL at high (3160 px wide), medium (2160 px), low (1080 px) or their original size, turned the right way up and without their metadata, such as where a photo was taken. Videos become MP4 or GIF at 4K, 1080p, 720p or their original size, also without metadata. Original size keeps every pixel, except that a video's width and height are rounded down to even numbers, which MP4 needs. The copy is made next to each file as `name-size.format`, shows in the Transfers panel with a cancel button, and is selected when it is done. An existing file is never replaced: the copy gets a number. Unlike `omarchy transcode`, it does not replace your clipboard. WebP and AVIF are much smaller than JPG at the same quality and keep transparency, which JPG cannot; AVIF is the smallest but slower to make. JPEG XL is as small, is the best choice for keeping your own pictures, and is still not opened by every app or browser, so WebP is safer for sending. For a JPG, JPEG XL also offers **Lossless repack**: the picture is packed about 20 percent smaller with every pixel and its metadata kept, and `djxl` turns it back into a byte for byte copy of the original JPG. Lossless repack needs `cjxl` from libjxl, which Omarchy installs. Transcoding needs ImageMagick for pictures and `ffmpeg` for videos, which Omarchy installs.
+
+### Sharing a file as a link
+
+Turn on **Settings > Linkoder** to add **link / safe / make** to a single file's menu. 
+
+**Background:**
+
+Chromium Browsers can understand 1mil characters in the URL. These are made for sharing small (less than ~1mb) files, and/or pretty-viewing markdown.
+LnKr is a static link previewer, along with MkIt.
+They are repo-agnostic forks of p2r3's ha.mr (link compressor) and convert.to.it (file converter). Both are static github pages sites. 
+
+Your own fork's LnKr can be made aware of MkIt's baseURL if choosing to self-host.
+They can be put on any subdomain or site of your own.
+
+You can host them yourself (fork both github project pages for [link](https://github.com/CommanderTurtle/ln.kr) & [make](https://github.com/CommanderTurtle/mk.it) and turn pages on).
+Or, use the repositories' static pages, both github project page URLs remain completely static with no network-activity.
+
+Even though these remain static html pages with no backend, entirely reliant on js, URLs may be cached by your browser, so just note that these only exist as a framework effectively designed for sharing non-private files with friends (essentially, they're no different than if you shared your friend base64 for a document). Therefore, it's important to note that whatever remains in history as a URL effectively is the raw bytes for a file, so be careful, as anything encoded carries these bytes in plaintext, and as such it's not meant for private documents.
+
+Checked sha-hashes for the example configurations were last verified at 0a814e8 + 28842c9. BaseURLs are left intentionally not configured by default when enabling this feature.
+
+**How it works:**
+
+Encoding runs locally any js runtime such as Bun or Node.js 18+. **Open links with** defaults to the system handler. Choose an installed application by name or desktop ID, or select **Custom command** for an executable and optional flags. The encoding framework passed as an argument. This setting only affects Linkoder. Encoding comes from [CommanderTurtle/linkoder](https://github.com/CommanderTurtle/linkoder); what this repository commits, and under what terms, is spelled out at the end of this section.
+
+**How to use:**
+
+Shift-click copies just the URL fragment. From the keyboard, choose a mode with Left or Right and press Enter or Shift+Enter.
+
+Click `link` to attempt to open a rich viewer in the browser. `safe` opens an iframe with no network action, unlike the former which also tries to Preview html files. The last option, `make`, will attempt to open a base64+deflated share link with the file, keeping it in as little bytes as possible.
+
+A link over 120,000 bytes is copied in full instead of opened, due to limitations of the linux kernel for piping to argv with over 125k bytes. So, rather than failing, a share hash-code will be copied to clipboard for manual entry. Likewise, for over 1m character links (1MB post-encoding), a timer explicitly prints the non-disruptive failure.
+
+**What ships:**
+
+`bin/linkoding/worker.cjs` and `bin/linkoding/7zz.wasm` are the `dist/` artifacts of [CommanderTurtle/linkoder](https://github.com/CommanderTurtle/linkoder) at `768ae3ba4`, copied unchanged. That repository is AGPL-3.0 and grants the `dist/` it publishes to be relicensed under any open license applicable to AGPL, such as MIT, so long as the distribution says where it came from: `bin/linkoding/LICENSE` carries that notice and attribution for the bundled encoder, and Omafile itself stays MIT under the root `LICENSE`. The v1 through v4 codecs inside `worker.cjs` come from that same tree, whose viewer pages are the `ln.kr` and `mk.it` hashes noted above.
+
+To rebuild both files from the pinned sources and compare them against what is committed, clone and cleanup included, run:
+
+```text
+tests/tst_linkoder_build.sh
+```
+
+The script clones linkoder at the commit it pins, runs `bun install --frozen-lockfile` and `bun build.mjs`, then checks the rebuilt files against the committed ones and against the hashes below, and removes the clone. It needs `bun`, and `test.yml` runs it on every push so the pair cannot drift. What is committed here hashes to:
+
+```text
+5cc7a0e14c3da529749443ee663f208565aaa26396d5a1f702565dba9b389a52  bin/linkoding/worker.cjs
+423e448df9da108db4807d443a729752651667e06477392fa16545b5277f7caa  bin/linkoding/7zz.wasm
+```
+
+`bun build.mjs --verify` states those two hashes plus a digest over the encoder sources (`src 7cdfeee61afeea4dde23a0a37bd30aa10b5b3f206edabcae0ef7968d24ace423`). `7zz.wasm` is no longer a downloaded package either: linkoder's `wasm/build.sh` rebuilds it from the 7-Zip 26.06 source tarball pinned by sha256 (`a4e374c8f864f51df48c2cfd0e1413ec3b2ea030deae852d6a655402ebb61ac4`) with Emscripten 4.0.10, so every byte shipped here traces back to upstream source rather than to a registry tarball.
+
+Notices for everything bundled into those two files, kept in this table instead of a separate text file:
+
+| piece | licence | notice |
+| --- | --- | --- |
+| `7zz.wasm`, 7-Zip 26.06 built by linkoder from the upstream source tarball, and the WASM loader beside it | LGPL-2.1 with the unRAR restriction | 7-Zip Copyright (C) 1999-2026 Igor Pavlov; all copyrights to the original unRAR code are owned by Alexander Roshal |
+| `jszip` 3.10.2 | MIT or GPL-3.0-or-later, taken here as MIT | Copyright (c) 2009-2016 Stuart Knightley, David Duponchel, Franz Buchinger, António Afonso |
+| `pako` 3.0.3, and `pako` 1.0.11 inside jszip | MIT and Zlib | Copyright (C) 2014-2017 by Vitaly Puzrin and Andrei Tuputcyn |
+| `mime` 4.1.2 | MIT | Copyright (c) 2023 Robert Kieffer |
+| `nanotar` 0.3.0 | MIT | Copyright (c) Pooya Parsa |
+| jszip's promise and stream chain: `lie` 3.3.0, `immediate` 3.0.6, `setimmediate` 1.0.5, `readable-stream` 2.3.8, `string_decoder` 1.1.1, `core-util-is` 1.0.3, `inherits` 2.0.4, `safe-buffer` 5.1.2, `util-deprecate` 1.0.2, `process-nextick-args` 2.0.1, `isarray` 1.0.0 | MIT | Copyright (c) 2014-2018 Calvin Metcalf, Jordan Harband; Copyright (c) 2012 Barnesandnoble.com, llc, Donavon West, Domenic Denicola, Brian Cavalier; Copyright Node.js contributors; Copyright (c) Isaac Z. Schlueter; Copyright (c) Feross Aboukhadijeh; Copyright (c) 2014 Nathan Rajlich; Copyright (c) 2015 Calvin Metcalf |
+| `esbuild` 0.28.2, used for bundling and shipping nothing | MIT | Copyright (c) 2020 Evan Wallace |
+
+Each package's own terms live in its own repository and tarball. `jszip` 3.10.2 is its last release, which is why an older `pako` and `readable-stream` appear next to the pinned ones: the Make envelope deflates through `pako` 3, while jszip's zip internals use the copies they carry.
 
 ### Editing text
 
@@ -433,9 +504,13 @@ Configure these keys through the Omarchy bar widget settings:
 | `rememberFolderViews` | Open each folder in the view last picked there, and other folders in `defaultView` |
 | `editorAutoSave` | The text editor saves a second after you stop typing and when it closes. Off by default |
 | `extractOnOpen` | Double click and Enter extract archives instead of opening them. Off by default |
+| `sevenZipEnabled` | Show the optional 7-Zip archive tools. Off by default |
 | `terminal` | Terminal command to open in the current directory |
 | `editorChoice` | Open in editor: empty to ask the first time, `omarchy` for Omarchy's default, `omafile` for Omafile's own editor, `own` for `editor` |
 | `editor` | Editor command, used when `editorChoice` is `own` |
+| `lnkrEnabled` / `lnkrVariant` | Show Linkoder for individual files (off by default); choose codec v1 through v4 (default v3) |
+| `lnkrLinkBase` / `lnkrMakeBase` | Link and Make viewer bases. Empty until you set one, so nothing links out on its own. A trailing slash is optional |
+| `lnkrLauncher` / `lnkrLauncherCommand` | Empty uses the system default; select an installed desktop app or a custom command in Settings > Linkoder |
 | `agent` | Command Open ... here runs in a terminal. Empty for your Omarchy default agent, then Claude Code |
 | `showTransferBadge` | Show a progress ring on the bar icon while a transfer runs |
 | `showDrives` | Show the Drives section in the sidebar |
