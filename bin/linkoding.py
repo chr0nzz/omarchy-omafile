@@ -11,8 +11,9 @@ import time
 from urllib.parse import urlsplit
 
 WORKER = Path(__file__).resolve().parent / "linkoding" / "worker.cjs"
-SLOTS = threading.BoundedSemaphore(12)
+SLOTS = threading.BoundedSemaphore(2)
 CAP = 1_000_000
+SOURCE_CAP = 4_000_000
 LIMIT = 15
 CPU_LIMIT = 60
 OVERSIZE = "!oversize"
@@ -132,6 +133,8 @@ def encode(req, env, runtime, fd, event):
         raise ValueError("Select a Linkoder mode and version")
     link = base(req.get("linkBase"))
     make = base(req.get("makeBase"))
+    if os.fstat(fd).st_size > SOURCE_CAP:
+        raise ValueError("Linkoder only links files up to 4 MB")
     def attempt(flags):
         check_cancelled(event)
         job = dict(flags, path="/proc/self/fd/%d" % fd, name=os.path.basename(req["path"]), makeBase=make)
@@ -161,7 +164,7 @@ def encode(req, env, runtime, fd, event):
     while not SLOTS.acquire(timeout=0.25):
         check_cancelled(event)
         if time.monotonic() >= deadline:
-            raise ValueError("All Linkoding workers are busy; try again")
+            raise ValueError("Both Linkoder workers are busy; try again")
     try:
         code, note = dispatch(mode, int(variant[1]), attempt)
     finally:

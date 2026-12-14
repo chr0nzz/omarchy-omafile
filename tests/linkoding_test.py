@@ -167,6 +167,24 @@ class Linkoding(unittest.TestCase):
                 if pid.exists() and alive(int(pid.read_text())):
                     os.kill(int(pid.read_text()), signal.SIGKILL)
 
+    def test_files_over_the_cap_never_reach_the_worker(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ran = Path(directory) / "ran"
+            runtime = self.fake_runtime(directory, 'touch "%s"\nprintf "#abc"\n' % ran)
+            source = Path(directory) / "notes.md"
+            source.write_bytes(b"")
+            os.truncate(source, link.SOURCE_CAP + 1)
+            with source.open("rb") as opened:
+                with self.assertRaisesRegex(ValueError, "4 MB"):
+                    link.encode(self.request(directory), {"PATH": os.defpath}, runtime, opened.fileno(), threading.Event())
+            self.assertFalse(ran.exists())
+            os.truncate(source, link.SOURCE_CAP)
+            with source.open("rb") as opened:
+                code, url, note = link.encode(self.request(directory), {"PATH": os.defpath}, runtime, opened.fileno(),
+                                              threading.Event())
+            self.assertEqual((code, url, note), ("#abc", "https://example.com/ln/#abc", ""))
+            self.assertTrue(ran.exists())
+
     def test_runtime_prefers_trusted_programs(self):
         self.assertEqual(link.trusted_runtime(lambda name: "/usr/bin/" + name), "/usr/bin/bun")
         def node_only(name):
