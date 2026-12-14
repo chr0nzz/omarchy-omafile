@@ -682,23 +682,22 @@ Item {
       onDone: function (m) {
         delete root._transferOwners[m.id]
         updateTransfer(m.id, {
-          state: "done", errors: m.errors || [],
+          state: "done", errors: (m.errors || []).concat(m.kept || []),
           copied: Number(m.copied) || 0, skipped: Number(m.skipped) || 0
         })
-        var made = root.createdPairs(m.created)
-        if (made.length > 0) {
-          root.recordUndo({
-            kind: op, sources: made.map(function (c) { return c.source }), dest: dest, created: made,
-            label: (op === "move" ? "Move " : "Copy ") + Model.formatCount(made.length, "item", "items")
-          })
-        }
+        root.recordTransferUndo(op, dest, m.created)
         trimTransferHistory()
         refreshTrash()
       },
       onError: function (m) {
         delete root._transferOwners[m.id]
-        updateTransfer(m.id, { state: m.code === "ECANCELED" ? "cancelled" : "failed", message: String(m.message || "") })
+        updateTransfer(m.id, {
+          state: m.code === "ECANCELED" ? "cancelled" : "failed", message: String(m.message || ""),
+          errors: (m.errors || []).concat(m.kept || []), copied: Number(m.copied) || 0, skipped: Number(m.skipped) || 0
+        })
+        root.recordTransferUndo(op, dest, m.created)
         trimTransferHistory()
+        if (m.created) refreshTrash()
       }
     })
     if (owner) _transferOwners[id] = owner
@@ -707,6 +706,15 @@ Item {
     next.push(record)
     transfers = next
     return id
+  }
+
+  function recordTransferUndo(op, dest, created) {
+    var made = createdPairs(created)
+    if (made.length === 0) return
+    recordUndo({
+      kind: op, sources: made.map(function (c) { return c.source }), dest: dest, created: made,
+      label: (op === "move" ? "Move " : "Copy ") + Model.formatCount(made.length, "item", "items")
+    })
   }
 
   function resolveConflict(jobId, action, applyAll, seq) {
@@ -733,7 +741,8 @@ Item {
   }
 
   function cancelTransfer(id) {
-    cancel(id)
+    if (!id) return
+    request({ op: "cancel", target: id }, null)
     updateTransfer(id, { state: "cancelled" })
   }
 

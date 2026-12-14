@@ -1358,7 +1358,8 @@ def op_copy_move(req, cancel_event, is_move, complete=None):
             if job.tally() == before and job.top["name"] is not None and not job.top["merged"]:
                 created.append({"source": s, "path": to_str(os.path.join(dest_bytes, job.top["name"]))})
     except Cancelled:
-        send_error(req_id, "ECANCELED", "cancelled")
+        emit({"id": req_id, "t": "error", "code": "ECANCELED", "message": "cancelled", "copied": job.copied,
+              "skipped": job.skipped, "errors": job.errors, "kept": job.kept, "created": created})
         return
     finally:
         os.close(dest_fd)

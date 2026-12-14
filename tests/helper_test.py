@@ -1501,6 +1501,16 @@ class FolderConflictTests(HelperTestCase):
         self.assertEqual(self.read("d/a"), "new")
         self.assertEqual(self.read("d/b/precious"), "keep")
 
+    def test_cancelling_reports_what_was_already_done(self):
+        for op in ("copy", "move"):
+            self.write({"s/one": "1", "s/x": "new", "d/x": "old"})
+            asked, end = self.run_job(op, ["s/one", "s/x"], "d", ["cancel"])
+            self.assertEqual(asked, ["x"], op)
+            self.assertEqual(end["code"], "ECANCELED", op)
+            self.assertEqual(end["created"], [{"source": self.path("s/one"), "path": self.path("d/one")}], op)
+            self.assertEqual(end["copied"], 1, op)
+            os.remove(self.path("d/one"))
+
     def test_a_destination_replaced_during_the_prompt_is_asked_about_again(self):
         self.write({"s/x.txt": "new", "d/x.txt": "old"})
         req = self.next_id()

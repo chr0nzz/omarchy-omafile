@@ -14,7 +14,8 @@ function service() {
   const c = vm.createContext({ Model, undoStack: [], redoStack: [], transfers: [], _transferOwners: {} });
   c.root = c;
   for (const name of ['beginTransfer', 'transferOwner', 'createdPairs', 'createdPaths', 'okPaths', 'trashNames',
-    'moveBack', 'applyReverse', 'applyForward', 'recordUndo', 'makeLink']) {
+    'moveBack', 'applyReverse', 'applyForward', 'recordUndo', 'makeLink', 'recordTransferUndo', 'cancel',
+    'cancelTransfer']) {
     const match = source.match(new RegExp('^  function ' + name + '\\([^]*?^  }', 'm'));
     vm.runInContext(match[0], c);
   }
@@ -22,6 +23,8 @@ function service() {
   c.updateTransfer = () => {};
   c.trimTransferHistory = () => {};
   c.refreshTrash = () => {};
+  c.released = [];
+  c.releasePending = id => c.released.push(id);
   return { c, requests };
 }
 
@@ -61,6 +64,26 @@ test('undoing a move sends each item back to its own folder and redo uses where 
   assert.equal(done, true);
   c.applyForward(entry, () => {}, () => {});
   assert.deepEqual(plain(requests[3].payload.sources), ['/one/a (1)', '/two/b'], 'redo moves what the undo put back');
+});
+
+test('a cancelled move records undo for what it already moved', () => {
+  const { c, requests } = service();
+  c.beginTransfer('move', ['/src/a', '/src/b'], '/dest', 'ask', null);
+  c.cancelTransfer(1);
+  assert.deepEqual(plain(requests[1].payload), { op: 'cancel', target: 1 });
+  assert.deepEqual(plain(c.released), [], 'the transfer still hears how the cancel ended');
+  requests[0].handlers.onError({ id: 1, t: 'error', code: 'ECANCELED', copied: 1,
+    created: [{ source: '/src/a', path: '/dest/a' }] });
+  assert.equal(c.undoStack.length, 1);
+  assert.deepEqual(plain(c.undoStack[0].created), [{ source: '/src/a', path: '/dest/a' }]);
+  assert.equal(c.undoStack[0].label, 'Move 1 item');
+});
+
+test('a cancelled transfer that finished nothing records no undo', () => {
+  const { c, requests } = service();
+  c.beginTransfer('copy', ['/src/a'], '/dest', 'ask', null);
+  requests[0].handlers.onError({ id: 1, t: 'error', code: 'ECANCELED', created: [] });
+  assert.equal(c.undoStack.length, 0);
 });
 
 test('the window that started a transfer owns its conflicts', () => {
