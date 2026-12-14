@@ -1036,8 +1036,16 @@ Item {
   function performTrash(paths) {
     if (!pickAllows("trash")) return
     var p = activePane()
-    service.trashPaths(paths, function () { p.refresh() }, null)
-    statusText = Model.formatCount(paths.length, "item moved to trash", "items moved to trash")
+    service.trashPaths(paths, function (m) {
+      p.refresh()
+      var results = m && m.results ? m.results : []
+      var ok = root.countOk(results)
+      root.statusText = ok === paths.length
+        ? Model.formatCount(ok, "item moved to trash", "items moved to trash")
+        : (ok === 0 ? "Could not move to trash" : "Moved " + ok + " of " + paths.length + " to trash") + root.firstProblem(results)
+    }, function (m) {
+      root.statusText = "Could not move to trash: " + String((m && m.message) || "unknown error")
+    })
   }
   function askDelete(paths) {
     if (!pickAllows("delete")) return
@@ -1052,8 +1060,22 @@ Item {
   }
   function performDelete(paths) {
     if (!pickAllows("delete")) return
-    service.deletePaths(paths, function () { root.refreshPanes() }, null)
-    statusText = Model.formatCount(paths.length, "item deleted", "items deleted")
+    service.deletePaths(paths, function (m) {
+      root.refreshPanes()
+      var results = m && m.results ? m.results : []
+      var ok = root.countOk(results)
+      root.statusText = ok === paths.length
+        ? Model.formatCount(ok, "item deleted", "items deleted")
+        : (ok === 0 ? "Could not delete" : "Deleted " + ok + " of " + paths.length) + root.firstProblem(results)
+    }, function (m) {
+      root.statusText = "Could not delete: " + String((m && m.message) || "unknown error")
+    })
+  }
+  function countOk(results) {
+    var ok = 0
+    var list = results || []
+    for (var i = 0; i < list.length; i++) if (list[i] && list[i].ok) ok++
+    return ok
   }
   function firstProblem(results) {
     var list = results || []
@@ -1112,7 +1134,7 @@ Item {
   }
   function performEmptyTrash() {
     if (!service) return
-    service.emptyTrash(function () {
+    service.emptyTrash(function (m) {
       var panes = split ? [paneA, paneB] : [paneA]
       for (var i = 0; i < panes.length; i++) {
         var p = panes[i]
@@ -1120,8 +1142,14 @@ Item {
         if (!p.virtualView && top !== "" && Model.normalizePath(p.path) !== top) p.navigate(top)
         else p.refresh()
       }
+      var left = Number(m && m.left) || 0
+      var failed = m && m.failed ? m.failed : []
+      root.statusText = left === 0 ? "Trash emptied"
+        : "Could not empty the trash: " + Model.formatCount(left, "item", "items") + " left"
+          + (failed.length > 0 ? ". " + String(failed[0].message || "") : "")
+    }, function (m) {
+      root.statusText = "Could not empty the trash: " + String((m && m.message) || "unknown error")
     })
-    statusText = "Trash emptied"
   }
   function doRename() {
     if (!pickAllows("rename")) return
@@ -2373,10 +2401,16 @@ Item {
     statusText = isBookmarked(target) ? "Bookmarked" : "Bookmark removed"
   }
 
+  function partNote(outcome, verb) {
+    if (!outcome || !outcome.left) return ""
+    return ". " + outcome.left + " of " + outcome.total + " could not be " + verb
+      + (outcome.message ? ": " + String(outcome.message) : "")
+  }
+
   function doUndo() {
     if (!service || !pickAllows("undo")) return
-    service.undo(function (entry) {
-      root.statusText = "Undone: " + String(entry.label || "")
+    service.undo(function (entry, outcome) {
+      root.statusText = "Undone: " + String(entry.label || "") + root.partNote(outcome, "undone")
       root.refreshPanes()
     }, function (m) {
       root.statusText = String(m.message || "Nothing to undo")
@@ -2385,8 +2419,8 @@ Item {
 
   function doRedo() {
     if (!service || !pickAllows("redo")) return
-    service.redo(function (entry) {
-      root.statusText = "Redone: " + String(entry.label || "")
+    service.redo(function (entry, outcome) {
+      root.statusText = "Redone: " + String(entry.label || "") + root.partNote(outcome, "redone")
       root.refreshPanes()
     }, function (m) {
       root.statusText = String(m.message || "Nothing to redo")

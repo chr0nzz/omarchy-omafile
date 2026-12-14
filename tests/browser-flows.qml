@@ -1288,6 +1288,44 @@ ShellRoot {
         waitRows()
       }
 
+      function test_5a_trashStatus() {
+        waitRows()
+        mock.trashResults = [{ path: "/tmp/alpha.yml", ok: true }, { path: "/tmp/beta.png", ok: false, message: "Permission denied" }]
+        browser.performTrash(["/tmp/alpha.yml", "/tmp/beta.png"])
+        compare(browser.statusText, "Moved 1 of 2 to trash: Permission denied")
+        mock.trashResults = [{ path: "/tmp/alpha.yml", ok: false, message: "Read-only file system" }]
+        browser.performTrash(["/tmp/alpha.yml"])
+        compare(browser.statusText, "Could not move to trash: Read-only file system")
+        mock.trashResults = null
+        browser.performTrash(["/tmp/alpha.yml"])
+        compare(browser.statusText, "1 item moved to trash")
+
+        mock.deleteResults = [{ path: "/tmp/docs", ok: false, message: "/tmp/docs/cloud: it is on another drive" }]
+        browser.performDelete(["/tmp/docs"])
+        compare(browser.statusText, "Could not delete: /tmp/docs/cloud: it is on another drive")
+        mock.deleteResults = null
+        browser.performDelete(["/tmp/docs"])
+        compare(browser.statusText, "1 item deleted")
+
+        mock.emptyResult = { left: 1, failed: [{ path: "/tmp/.trash/Tax", message: "/tmp/.trash/Tax/ssn.txt: Permission denied" }] }
+        browser.performEmptyTrash()
+        compare(browser.statusText, "Could not empty the trash: 1 item left. /tmp/.trash/Tax/ssn.txt: Permission denied")
+        mock.emptyResult = null
+        browser.performEmptyTrash()
+        compare(browser.statusText, "Trash emptied")
+
+        mock.undoResult = { left: 1, total: 2, message: "File exists" }
+        browser.doUndo()
+        compare(browser.statusText, "Undone: Move 2 items. 1 of 2 could not be undone: File exists")
+        mock.undoResult = { error: { message: "Could not undo: Permission denied" } }
+        browser.doUndo()
+        compare(browser.statusText, "Could not undo: Permission denied")
+        mock.undoResult = null
+        browser.doUndo()
+        compare(browser.statusText, "Undone: Move 2 items")
+        waitRows()
+      }
+
       function test_5a_trashView() {
         waitRows()
         pane().setSortOrder("name", false)

@@ -201,8 +201,22 @@ QtObject {
     else if (onDone) onDone({})
   }
   function beginTransfer(op, sources, dest, conflict) { record("beginTransfer", [op, sources, dest, conflict]); return 1 }
-  function trashPaths(paths, onDone, onError) { record("trashPaths", [paths]); if (onDone) onDone() }
-  function deletePaths(paths, onDone, onError) { record("deletePaths", [paths]); if (onDone) onDone({ results: [] }) }
+  property var trashResults: null
+  property var deleteResults: null
+  function okResults(paths) { return paths.map(function (p) { return { path: p, ok: true } }) }
+  function trashPaths(paths, onDone, onError) { record("trashPaths", [paths]); if (onDone) onDone({ results: trashResults || okResults(paths) }) }
+  function deletePaths(paths, onDone, onError) { record("deletePaths", [paths]); if (onDone) onDone({ results: deleteResults || okResults(paths) }) }
+  property var undoResult: null
+  function undo(onDone, onError) {
+    record("undo", [])
+    if (undoResult && undoResult.error) onError(undoResult.error)
+    else onDone({ label: "Move 2 items" }, undoResult || ({}))
+  }
+  function redo(onDone, onError) {
+    record("redo", [])
+    if (undoResult && undoResult.error) onError(undoResult.error)
+    else onDone({ label: "Move 2 items" }, undoResult || ({}))
+  }
   property var restoreResults: null
   function restoreFromTrash(paths, onDone, onError) {
     record("restoreFromTrash", [paths])
@@ -261,7 +275,8 @@ QtObject {
   }
   function disconnectServer(path, onDone, onError) { record("disconnectServer", [path]) }
   function copyToClipboardText(text) { record("copyToClipboardText", [text]) }
-  function emptyTrash(onDone) { record("emptyTrash", []); trashCount = 0; if (onDone) onDone({}) }
+  property var emptyResult: null
+  function emptyTrash(onDone, onError) { record("emptyTrash", []); trashCount = 0; if (onDone) onDone(emptyResult || { left: 0, failed: [] }) }
   function peekFile(path, limit, onDone, onError) { record("peekFile", [path]); onDone({ text: "key: value\n", binary: false, truncated: false }) }
   function openWith(command, path, inTerminal) { record("openWith", [command, path, inTerminal]) }
   function setDefaultApp(path, desktopId) { record("setDefaultApp", [path, desktopId]) }

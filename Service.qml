@@ -813,16 +813,26 @@ Item {
     return entry
   }
 
+  function keepUndo(entry) {
+    var next = undoStack.slice()
+    next.push(entry)
+    undoStack = next
+  }
+
   function undo(onDone, onError) {
     var entry = popUndo()
     if (!entry) {
       if (onError) onError({ message: "Nothing to undo" })
       return
     }
-    applyReverse(entry, function () {
+    applyReverse(entry, function (outcome) {
+      if (outcome && outcome.rest) root.keepUndo(outcome.rest)
       root.pushRedo(entry)
-      if (onDone) onDone(entry)
-    }, onError)
+      if (onDone) onDone(entry, outcome || ({}))
+    }, function (m) {
+      root.keepUndo(entry)
+      if (onError) onError(m)
+    })
   }
 
   function redo(onDone, onError) {
@@ -831,12 +841,25 @@ Item {
       if (onError) onError({ message: "Nothing to redo" })
       return
     }
-    applyForward(entry, function () {
-      var next = undoStack.slice()
-      next.push(entry)
-      undoStack = next
-      if (onDone) onDone(entry)
-    }, onError)
+    applyForward(entry, function (outcome) {
+      root.keepUndo(entry)
+      if (onDone) onDone(entry, outcome || ({}))
+    }, function (m) {
+      root.pushRedo(entry)
+      if (onError) onError(m)
+    })
+  }
+
+  function resultProblem(results) {
+    var list = results || []
+    for (var i = 0; i < list.length; i++)
+      if (list[i] && list[i].ok === false) return String(list[i].message || "failed")
+    return ""
+  }
+
+  function transferProblem(m) {
+    var list = ((m && m.errors) || []).concat((m && m.kept) || [])
+    return list.length > 0 ? String(list[0].message || "failed") : ""
   }
 
   function createdPairs(list) {
@@ -890,65 +913,150 @@ Item {
     }
     var left = order.length
     var back = []
-    var failed = null
+    var moved = {}
+    var problem = ""
     function finish() {
       if (--left > 0) return
+      var rest = made.filter(function (c) { return !moved[String(c.path)] })
+      if (back.length === 0) {
+        if (onError) onError({ message: "Could not undo: " + (problem || "nothing was moved back") })
+        return
+      }
       entry.sources = back
       entry.created = []
-      if (failed && back.length === 0) {
-        if (onError) onError(failed)
-      } else onDone({})
+      var outcome = { left: rest.length, total: made.length, message: problem }
+      if (rest.length > 0) outcome.rest = {
+        kind: "move", sources: rest.map(function (c) { return c.source }), dest: entry.dest, created: rest,
+        label: "Move " + Model.formatCount(rest.length, "item", "items")
+      }
+      onDone(outcome)
     }
     for (var g = 0; g < order.length; g++) {
       request({ op: "move", sources: groups[order[g]], dest: order[g], conflict: "rename" }, {
         onDone: function (m) {
-          back = back.concat(root.createdPairs(m.created).map(function (c) { return c.path }))
+          var pairs = root.createdPairs(m.created)
+          for (var k = 0; k < pairs.length; k++) {
+            moved[pairs[k].source] = true
+            back.push(pairs[k].path)
+          }
+          if (!problem) problem = root.transferProblem(m)
           finish()
         },
         onError: function (m) {
-          failed = m
+          if (!problem) problem = String(m.message || "failed")
           finish()
         }
       })
     }
   }
 
+  function reverseRestore(entry, onDone, onError) {
+    var items = entry.trashinfo || []
+    request({ op: "restore", items: items }, { onDone: function (m) {
+      refreshTrash()
+      var results = (m && m.results) || []
+      var restored = []
+      var rest = []
+      for (var i = 0; i < items.length; i++) {
+        if (results[i] && results[i].ok) restored.push(String(results[i].path))
+        else rest.push(items[i])
+      }
+      var problem = root.resultProblem(results)
+      if (restored.length === 0) {
+        onError({ message: "Could not undo: " + (problem || "nothing was restored") })
+        return
+      }
+      entry.paths = restored
+      var outcome = { left: rest.length, total: items.length, message: problem }
+      if (rest.length > 0) outcome.rest = {
+        kind: "trash", paths: [], trashinfo: rest,
+        label: Model.formatCount(rest.length, "item moved to trash", "items moved to trash")
+      }
+      onDone(outcome)
+    }, onError: onError })
+  }
+
+  function reverseCopy(entry, onDone, onError) {
+    var made = entry.created || []
+    request({ op: "trash", paths: createdPaths(entry) }, { onDone: function (m) {
+      refreshTrash()
+      var results = (m && m.results) || []
+      var gone = []
+      var rest = []
+      for (var i = 0; i < made.length; i++) (results[i] && results[i].ok ? gone : rest).push(made[i])
+      var problem = root.resultProblem(results)
+      if (gone.length === 0) {
+        onError({ message: "Could not undo: " + (problem || "nothing was moved to the trash") })
+        return
+      }
+      entry.created = gone
+      entry.sources = gone.map(function (c) { return c.source })
+      var outcome = { left: rest.length, total: made.length, message: problem }
+      if (rest.length > 0) outcome.rest = {
+        kind: "copy", sources: rest.map(function (c) { return c.source }), dest: entry.dest, created: rest,
+        label: "Copy " + Model.formatCount(rest.length, "item", "items")
+      }
+      onDone(outcome)
+    }, onError: onError })
+  }
+
+  function reverseCreate(entry, onDone, onError) {
+    request({ op: "trash", paths: [entry.path] }, { onDone: function (m) {
+      refreshTrash()
+      var results = (m && m.results) || []
+      if (results[0] && results[0].ok) onDone({})
+      else onError({ message: "Could not undo: " + (root.resultProblem(results) || "it was not moved to the trash") })
+    }, onError: onError })
+  }
+
   function applyReverse(entry, onDone, onError) {
-    if (entry.kind === "trash")
-      request({ op: "restore", items: entry.trashinfo }, { onDone: function (m) {
-        entry.paths = root.okPaths(m)
-        refreshTrash()
-        onDone(m)
-      }, onError: onError })
+    if (entry.kind === "trash") reverseRestore(entry, onDone, onError)
     else if (entry.kind === "rename")
-      request({ op: "rename", path: entry.to, newName: Model.basename(entry.from) }, { onDone: onDone, onError: onError })
-    else if (entry.kind === "move")
-      moveBack(entry, onDone, onError)
-    else if (entry.kind === "copy")
-      request({ op: "trash", paths: createdPaths(entry) }, { onDone: function (m) { refreshTrash(); onDone(m) }, onError: onError })
-    else if (entry.kind === "create")
-      request({ op: "trash", paths: [entry.path] }, { onDone: function (m) { refreshTrash(); onDone(m) }, onError: onError })
+      request({ op: "rename", path: entry.to, newName: Model.basename(entry.from) }, {
+        onDone: function () { onDone({}) }, onError: onError
+      })
+    else if (entry.kind === "move") moveBack(entry, onDone, onError)
+    else if (entry.kind === "copy") reverseCopy(entry, onDone, onError)
+    else if (entry.kind === "create") reverseCreate(entry, onDone, onError)
     else if (onError) onError({ message: "Cannot undo that" })
   }
 
   function applyForward(entry, onDone, onError) {
     if (entry.kind === "trash")
       request({ op: "trash", paths: entry.paths }, { onDone: function (m) {
-        entry.trashinfo = root.trashNames(m)
         refreshTrash()
-        onDone(m)
+        var names = root.trashNames(m)
+        var problem = root.resultProblem(m && m.results)
+        if (names.length === 0) {
+          onError({ message: "Could not redo: " + (problem || "nothing was moved to the trash") })
+          return
+        }
+        var total = (entry.paths || []).length
+        entry.trashinfo = names
+        onDone({ left: total - names.length, total: total, message: problem })
       }, onError: onError })
     else if (entry.kind === "rename")
-      request({ op: "rename", path: entry.from, newName: Model.basename(entry.to) }, { onDone: onDone, onError: onError })
+      request({ op: "rename", path: entry.from, newName: Model.basename(entry.to) }, {
+        onDone: function () { onDone({}) }, onError: onError
+      })
     else if (entry.kind === "move" || entry.kind === "copy")
       request({ op: entry.kind, sources: entry.sources, dest: entry.dest, conflict: "rename" }, { onDone: function (m) {
-        entry.created = root.createdPairs(m.created)
-        onDone(m)
+        var made = root.createdPairs(m.created)
+        var problem = root.transferProblem(m)
+        if (made.length === 0) {
+          onError({ message: "Could not redo: " + (problem || "nothing was done") })
+          return
+        }
+        var total = (entry.sources || []).length
+        entry.created = made
+        onDone({ left: Math.max(0, total - made.length), total: total, message: problem })
       }, onError: onError })
     else if (entry.kind === "create")
       request(entry.linkTarget
         ? { op: "symlink", target: entry.linkTarget, path: entry.path }
-        : { op: entry.isDir ? "mkdir" : "mkfile", path: entry.path }, { onDone: onDone, onError: onError })
+        : { op: entry.isDir ? "mkdir" : "mkfile", path: entry.path }, {
+          onDone: function () { onDone({}) }, onError: onError
+        })
     else if (onError) onError({ message: "Cannot redo that" })
   }
 
@@ -958,7 +1066,7 @@ Item {
         var names = root.trashNames(m)
         if (names.length > 0)
           root.recordUndo({
-            kind: "trash", paths: paths.slice(), trashinfo: names,
+            kind: "trash", paths: root.okPaths(m), trashinfo: names,
             label: Model.formatCount(names.length, "item moved to trash", "items moved to trash")
           })
         refreshTrash()
@@ -1012,9 +1120,10 @@ Item {
     })
   }
 
-  function emptyTrash(onDone) {
+  function emptyTrash(onDone, onError) {
     return request({ op: "emptytrash" }, {
-      onDone: function (m) { refreshTrash(); if (onDone) onDone(m) }
+      onDone: function (m) { refreshTrash(); if (onDone) onDone(m) },
+      onError: function (m) { refreshTrash(); if (onError) onError(m) }
     })
   }
 
