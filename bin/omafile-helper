@@ -897,6 +897,7 @@ def open_parent(path_bytes):
 
 def resolve_conflict(req_id, cancel_event, source_str, dest_str, dest_bytes, conflict_mode, job_state, both_dirs=False, over_folder=False):
     apply_all = job_state.get("applyAll")
+    dest_folder = both_dirs or over_folder
     if both_dirs and conflict_mode == "ask":
         if "mergeDirs" not in job_state and apply_all not in ("skip", "rename"):
             choice = ask_conflict(req_id, cancel_event, source_str, dest_str, dest_bytes, job_state, True)
@@ -905,14 +906,14 @@ def resolve_conflict(req_id, cancel_event, source_str, dest_str, dest_bytes, con
             job_state["mergeDirs"] = choice == "merge"
         if job_state.get("mergeDirs"):
             return "merge"
-    if apply_all and not (over_folder and apply_all == "overwrite"):
+    if apply_all and not (dest_folder and apply_all == "overwrite" and not job_state.get("applyAllFolders")):
         return apply_all
     if conflict_mode != "ask":
         return conflict_mode
-    return ask_conflict(req_id, cancel_event, source_str, dest_str, dest_bytes, job_state, False)
+    return ask_conflict(req_id, cancel_event, source_str, dest_str, dest_bytes, job_state, False, dest_folder)
 
 
-def ask_conflict(req_id, cancel_event, source_str, dest_str, dest_bytes, job_state, folders):
+def ask_conflict(req_id, cancel_event, source_str, dest_str, dest_bytes, job_state, folders, dest_folder=False):
     try:
         dlst = os.lstat(dest_bytes)
         dkind, dsize, _ = classify(dest_bytes, dlst)
@@ -924,6 +925,7 @@ def ask_conflict(req_id, cancel_event, source_str, dest_str, dest_bytes, job_sta
     action = info["action"] if info else "cancel"
     if not folders and info and info.get("applyAll") and action in ("overwrite", "skip", "rename"):
         job_state["applyAll"] = action
+        job_state["applyAllFolders"] = dest_folder
     return action
 
 def wait_resolution(req_id, cancel_event, payload):
@@ -1049,7 +1051,7 @@ class CopyJob:
             action = same_action
         else:
             action = resolve_conflict(self.req_id, self.cancel_event, to_str(src_path), to_str(dst_path), dst_path,
-                                      self.conflict_mode, self.state, both_dirs, over_folder and not both_dirs)
+                                      self.conflict_mode, self.state, both_dirs, over_folder)
         if action == "merge" and both_dirs:
             return dst_name, False, True
         if action == "cancel":
@@ -1249,7 +1251,7 @@ class CopyJob:
             return False
         if self.on_other_drive(src_fd, lst, src_path):
             return False
-        target, replace, merged = self.place_target(lst, src_fd, dst_fd, dst_name, src_path, dst_path, "skip", False,
+        target, replace, merged = self.place_target(lst, src_fd, dst_fd, dst_name, src_path, dst_path, "skip", True,
                                                     top)
         if target is None:
             return False

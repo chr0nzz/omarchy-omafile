@@ -512,7 +512,11 @@ print(json.dumps({"result": out[-1]["results"][0], "drive": os.listdir(sys.argv[
         body = r'''
 with open(sys.argv[4] + "/Dir/cloud/keep.txt", "w") as f:
     f.write("on the drive")
-helper.op_copy_move({"id": 1, "sources": [sys.argv[3]], "dest": sys.argv[4], "conflict": "overwrite"}, threading.Event(), True)
+def replace(req_id, event, source, dest, dest_bytes, mode, state, both_dirs=False, over_folder=False):
+    state["mergeDirs"] = False
+    return "overwrite"
+helper.resolve_conflict = replace
+helper.op_copy_move({"id": 1, "sources": [sys.argv[3]], "dest": sys.argv[4], "conflict": "ask"}, threading.Event(), True)
 print(json.dumps({"done": out[-1], "drive": os.listdir(sys.argv[4] + "/Dir/cloud")}))
 '''
         got = run_with_drives(self, [self.path("dest", "Dir", "cloud")], body, self.path("shared", "Dir"), self.path("dest"))

@@ -1501,6 +1501,29 @@ class FolderConflictTests(HelperTestCase):
         self.assertEqual(self.read("d/a"), "new")
         self.assertEqual(self.read("d/b/precious"), "keep")
 
+    def test_replace_for_all_on_a_file_never_replaces_a_folder_without_asking(self):
+        self.write({"s/a.txt": "src", "s/DirA/new": "src", "s/DirB/new": "src",
+                    "d/a.txt": "dst", "d/DirA/old": "dst", "d/DirB/old": "dst"})
+        asked, end = self.run_job("copy", ["s/a.txt", "s/DirA", "s/DirB"], "d", ["overwrite*", "overwrite", "skip", "skip"])
+        self.assertEqual(asked, ["a.txt", "folders DirA", "DirA", "DirB"])
+        self.assertEqual(self.read("d/a.txt"), "src")
+        self.assertEqual((self.read("d/DirA/old"), self.read("d/DirB/old")), ("dst", "dst"))
+        self.assertEqual(end["skipped"], 2)
+
+    def test_replace_for_all_on_a_folder_replaces_later_folders(self):
+        self.write({"s/DirA/new": "src", "s/DirB/new": "src", "d/DirA/old": "dst", "d/DirB/old": "dst"})
+        asked, _ = self.run_job("copy", ["s/DirA", "s/DirB"], "d", ["overwrite", "overwrite*"])
+        self.assertEqual(asked, ["folders DirA", "DirA"])
+        self.assertEqual(sorted(os.listdir(self.path("d/DirA"))), ["new"])
+        self.assertEqual(sorted(os.listdir(self.path("d/DirB"))), ["new"])
+
+    def test_an_unattended_overwrite_move_merges_folders(self):
+        self.two_folders()
+        msgs = self.helper.call({"id": self.next_id(), "op": "move", "sources": [self.path("s/a")],
+                                 "dest": self.path("d"), "conflict": "overwrite"})
+        self.assertEqual(self.terminal(msgs)["errors"], [])
+        self.assertEqual((self.read("d/a/two"), self.read("d/a/both"), self.read("d/a/sub/keep")), ("dst", "src", "dst"))
+
     def test_replace_for_all_still_asks_about_a_later_folder(self):
         self.write({"s/a": "new", "s/z/f": "f", "d/a": "old", "d/z/g": "g"})
         asked, _ = self.run_job("copy", ["s/a", "s/z"], "d", ["overwrite*", "merge"])
