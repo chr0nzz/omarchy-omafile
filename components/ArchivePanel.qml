@@ -178,6 +178,7 @@ C.Popup {
     })
   }
   function settled(action, archive, m, failure) {
+    if (!browser) return
     browser.activePane().refresh()
     const name = Model.basename(archive)
     if (failure) {

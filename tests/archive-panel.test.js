@@ -131,3 +131,11 @@ test('Move out sends the identity the listing returned and a stale archive is li
   assert.equal(c.identity.ino, '9');
   assert.equal(c.message, 'The archive changed since it was listed; nothing was changed');
 });
+
+test('a result that arrives after the panel is gone is ignored', () => {
+  const { c, requests } = panel(['request']);
+  c.request('add', {}, null);
+  c.job = 0; c.generation++;
+  c.browser = null;
+  requests[0].handlers.onDone({ skipped: 0 });
+});
