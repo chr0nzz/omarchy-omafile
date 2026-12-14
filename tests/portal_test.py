@@ -404,5 +404,76 @@ class SystemFileTests(unittest.TestCase):
                 setup.service_body()
 
 
+class EnableTests(unittest.TestCase):
+    def setup_env(self, root, pkexec_body):
+        fake = os.path.join(root, "bin")
+        os.makedirs(fake, exist_ok=True)
+        pkexec = os.path.join(fake, "pkexec")
+        with open(pkexec, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\n" + pkexec_body)
+        os.chmod(pkexec, 0o755)
+        self.home = os.path.join(root, "home")
+        os.makedirs(self.home, exist_ok=True)
+        self.conf = os.path.join(self.home, ".config", "xdg-desktop-portal", "hyprland-portals.conf")
+        self.service = os.path.join(self.home, ".local", "share", "dbus-1", "services",
+                                    "org.freedesktop.impl.portal.desktop.omafile.service")
+        return [mock.patch.object(setup, "SYSTEM_PORTAL", os.path.join(root, "share", "omafile.portal")),
+                mock.patch.object(setup, "ELEVATORS", ((pkexec, False),)),
+                mock.patch.object(setup, "gi_available", return_value=True),
+                mock.patch.object(setup, "reload_services"),
+                mock.patch.dict(os.environ, {"HOME": self.home, "PATH": "/usr/bin:/bin"}, clear=True)]
+
+    def run_with(self, patches, action):
+        for p in patches:
+            p.start()
+        try:
+            return action()
+        finally:
+            for p in reversed(patches):
+                p.stop()
+
+    def test_a_cancelled_install_leaves_no_user_files(self):
+        with tempfile.TemporaryDirectory() as root:
+            patches = self.setup_env(root, "exit 126\n")
+            with self.assertRaises(RuntimeError):
+                self.run_with(patches, setup.enable)
+            self.assertFalse(os.path.exists(self.service))
+            self.assertFalse(os.path.exists(self.conf))
+            self.assertFalse(self.run_with(self.setup_env(root, "exit 126\n"), setup.status)["enabled"])
+
+    def test_user_files_are_rolled_back_when_one_cannot_be_written(self):
+        with tempfile.TemporaryDirectory() as root:
+            patches = self.setup_env(root, "exec \"$@\"\n")
+            os.makedirs(os.path.dirname(self.conf))
+            original = "[preferred]\ndefault=hyprland;gtk\n"
+            with open(self.conf, "w", encoding="utf-8") as f:
+                f.write(original)
+            real_write = setup.write_text
+            conf = self.conf
+
+            def refuse_conf(path, text):
+                if path == conf:
+                    raise OSError(28, "No space left on device")
+                real_write(path, text)
+
+            patches.append(mock.patch.object(setup, "write_text", side_effect=refuse_conf))
+            with self.assertRaises(OSError):
+                self.run_with(patches, setup.enable)
+            self.assertFalse(os.path.exists(self.service))
+            with open(self.conf, encoding="utf-8") as f:
+                self.assertEqual(f.read(), original)
+
+    def test_enable_writes_the_user_files_once_the_backend_is_installed(self):
+        with tempfile.TemporaryDirectory() as root:
+            patches = self.setup_env(root, "exec \"$@\"\n")
+            self.run_with(patches, setup.enable)
+            self.assertTrue(os.path.exists(self.service))
+            with open(self.conf, encoding="utf-8") as f:
+                self.assertIn("FileChooser=omafile", f.read())
+            status = self.run_with(self.setup_env(root, "exec \"$@\"\n"), setup.status)
+            self.assertTrue(status["enabled"])
+            self.assertTrue(status["systemFile"])
+
+
 if __name__ == "__main__":
     unittest.main()

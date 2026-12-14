@@ -181,14 +181,34 @@ def install_system_file():
         raise RuntimeError("could not install %s" % SYSTEM_PORTAL)
 
 
+def put_back(path, text):
+    if text is not None:
+        write_text(path, text)
+        return
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+
+
 def enable():
     if not os.access(PORTAL_BIN, os.X_OK):
         raise RuntimeError("%s is missing or not executable" % PORTAL_BIN)
     if not gi_available():
         raise RuntimeError("PyGObject is not available, install python-gobject")
-    write_text(service_path(), service_body())
-    write_text(conf_path(), merge_conf(read_text(conf_path())))
+    body = service_body()
     install_system_file()
+    earlier = [(service_path(), read_text(service_path())), (conf_path(), read_text(conf_path()))]
+    try:
+        write_text(service_path(), body)
+        write_text(conf_path(), merge_conf(earlier[1][1]))
+    except BaseException:
+        for path, text in earlier:
+            try:
+                put_back(path, text)
+            except OSError:
+                pass
+        raise
     reload_services()
     print("Omafile now picks files for other apps")
 
