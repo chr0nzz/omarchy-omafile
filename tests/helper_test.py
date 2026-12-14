@@ -646,6 +646,21 @@ class HeldItemChangeTests(HelperTestCase):
         self.assertEqual(done["skippedPaths"], [self.path("tree", "a")])
         os.chmod(self.path("tree", "a"), 0o755)
 
+    def test_a_tree_change_gives_the_special_bits_only_where_they_belong(self):
+        os.makedirs(self.path("tree", "sub"))
+        os.chmod(self.path("tree"), 0o755)
+        os.chmod(self.path("tree", "sub"), 0o755)
+        self.file("tree/tool", mode=0o755)
+        self.file("tree/sub/inner", mode=0o644)
+        done = self.terminal(self.helper.call({"id": self.next_id(), "op": "chmod", "path": self.path("tree"),
+                                               "set": 0o7020, "clear": 0, "recursive": True,
+                                               "pin": self.pin(self.path("tree"))}))
+        self.assertEqual(done["t"], "done", done)
+        self.assertEqual(self.mode("tree"), 0o7775, "the folder itself gets what was chosen")
+        self.assertEqual(self.mode("tree/sub"), 0o3775, "a folder inside never gets setuid")
+        self.assertEqual(self.mode("tree/tool"), 0o775, "a file inside gets none of the special bits")
+        self.assertEqual(self.mode("tree/sub/inner"), 0o664)
+
 
 class PrivilegedOwnershipTests(HelperTestCase):
     def swap(self):

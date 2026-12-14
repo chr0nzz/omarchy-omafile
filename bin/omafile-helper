@@ -1895,6 +1895,8 @@ def op_chmod(req):
     mask = 0o7777
     add &= mask
     drop &= mask
+    folder_add = add & 0o3777
+    file_add = add & 0o777
     run = TreeRun(path)
 
     def write(fd, before, after):
@@ -1906,9 +1908,9 @@ def op_chmod(req):
             return
         before = stat.S_IMODE(st.st_mode)
         if stat.S_ISDIR(st.st_mode):
-            after = before | add
+            after = before | folder_add
         else:
-            after = (before | add) & ~drop & mask
+            after = (before | file_add) & ~drop & mask
         write(fd, before, after)
         if after != before:
             run.changed += 1
@@ -1947,7 +1949,7 @@ def op_chmod(req):
             write(item_fd, before, before | add)
             if before | add != before:
                 run.changed += 1
-            walk_held(item_fd, run, visit, lambda fd, st: settle(fd, st, add))
+            walk_held(item_fd, run, visit, lambda fd, st: settle(fd, st, folder_add))
             run.at = run.top
             settle(item_fd, held, add)
             run.reply(req_id, path)
