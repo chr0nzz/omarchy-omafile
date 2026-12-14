@@ -1808,20 +1808,34 @@ def open_dir_chain(base, names):
         os.close(fd)
         raise
 
-def empty_dir_fd(fd):
-    for name in os.listdir(fd):
+def empty_trash_root(files_fd, info_fd, files_shown, failed):
+    files_dev = os.fstat(files_fd).st_dev
+    left = 0
+    for name in sorted(os.fsencode(n) for n in os.listdir(files_fd)):
+        shown = os.path.join(files_shown, name)
+        lst = lstat_at(files_fd, name)
+        if lst is None:
+            continue
+        notes = []
+        if not remove_tree_at(files_fd, name, lst, files_dev, shown, notes):
+            left += 1
+            if len(failed) < LEFT_LIMIT:
+                failed.append({"path": to_str(shown), "message": left_message(notes, "it could not be removed")})
+    for name in os.listdir(info_fd):
+        name = os.fsencode(name)
+        stem = name[:-len(b".trashinfo")] if name.endswith(b".trashinfo") else None
+        if stem and lstat_at(files_fd, stem) is not None:
+            continue
         try:
-            st = os.stat(name, dir_fd=fd, follow_symlinks=False)
-            if stat.S_ISDIR(st.st_mode):
-                shutil.rmtree(name, dir_fd=fd)
-            else:
-                os.unlink(name, dir_fd=fd)
+            os.unlink(name, dir_fd=info_fd)
         except OSError:
-            pass
+            continue
+    return left
+
 
 def trash_dir_chains():
     home_files, home_info = home_trash_dirs()
-    chains = [(home_files, []), (home_info, [])]
+    chains = [(home_files, [], home_info, [], home_files)]
     seen = {os.path.dirname(home_files)}
     for mnt in volume_mounts():
         cand = os.path.join(mnt, volume_trash_name())
@@ -1829,22 +1843,34 @@ def trash_dir_chains():
             continue
         seen.add(cand)
         if checked_volume_trash(mnt):
-            chains.append((mnt, [volume_trash_name(), b"files"]))
-            chains.append((mnt, [volume_trash_name(), b"info"]))
+            chains.append((mnt, [volume_trash_name(), b"files"], mnt, [volume_trash_name(), b"info"],
+                           os.path.join(cand, b"files")))
     return chains
 
 def op_emptytrash(req):
     req_id = req["id"]
-    for base, names in trash_dir_chains():
+    failed = []
+    left = 0
+    for files_base, files_names, info_base, info_names, shown in trash_dir_chains():
         try:
-            fd = open_dir_chain(base, names)
+            files_fd = open_dir_chain(files_base, files_names)
         except OSError:
             continue
         try:
-            empty_dir_fd(fd)
+            info_fd = open_dir_chain(info_base, info_names)
+        except OSError:
+            os.close(files_fd)
+            continue
+        try:
+            left += empty_trash_root(files_fd, info_fd, shown, failed)
+        except OSError as e:
+            left += 1
+            if len(failed) < LEFT_LIMIT:
+                failed.append({"path": to_str(shown), "message": e.strerror or str(e)})
         finally:
-            os.close(fd)
-    send_done(req_id)
+            os.close(files_fd)
+            os.close(info_fd)
+    send_done(req_id, left=left, failed=failed)
 
 def op_mkdir(req):
     req_id = req["id"]

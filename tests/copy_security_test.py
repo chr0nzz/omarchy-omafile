@@ -466,6 +466,25 @@ print(json.dumps({"done": out[-1], "drive": os.listdir(sys.argv[3] + "/cloud"), 
         self.assertEqual(got["dest"], ["a.txt"])
         self.assertEqual(got["done"]["kept"], [{"path": os.path.join(folder, "cloud"), "message": "it is on another drive"}])
 
+    def test_empty_trash_stops_at_a_drive_mounted_inside_a_trashed_folder(self):
+        files = self.path("data", "Trash", "files")
+        info = self.path("data", "Trash", "info")
+        os.makedirs(os.path.join(files, "Dir", "cloud"))
+        os.makedirs(info)
+        with open(os.path.join(info, "Dir.trashinfo"), "w") as f:
+            f.write("[Trash Info]\nPath=/x/Dir\nDeletionDate=2026-10-01T00:00:00\n")
+        body = r'''
+os.environ["XDG_DATA_HOME"] = sys.argv[3]
+with open(sys.argv[3] + "/Trash/files/Dir/cloud/keep.txt", "w") as f:
+    f.write("on the drive")
+helper.op_emptytrash({"id": 1})
+print(json.dumps({"done": out[-1], "drive": os.listdir(sys.argv[3] + "/Trash/files/Dir/cloud")}))
+'''
+        got = run_with_drives(self, [os.path.join(files, "Dir", "cloud")], body, self.path("data"))
+        self.assertEqual(got["drive"], ["keep.txt"])
+        self.assertEqual(got["done"]["left"], 1)
+        self.assertEqual(os.listdir(info), ["Dir.trashinfo"])
+
     def test_delete_reports_what_it_could_not_remove(self):
         if os.geteuid() == 0:
             self.skipTest("root can remove anything")

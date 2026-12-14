@@ -2254,6 +2254,32 @@ class TrashTests(HelperTestCase):
         self.assertNotIn("t1.txt", after_names)
         self.assertNotIn("t2.txt", after_names)
 
+    def test_emptytrash_reports_what_it_could_not_remove_and_keeps_its_trashinfo(self):
+        if is_root():
+            self.skipTest("root can remove anything")
+        os.makedirs(self.path("Tax 2025", "locked"))
+        with open(self.path("Tax 2025", "locked", "ssn.txt"), "w") as f:
+            f.write("123")
+        os.makedirs(self.path("Photos"))
+        with open(self.path("Photos", "a.jpg"), "w") as f:
+            f.write("jpg")
+        self.helper.call({"id": self.next_id(), "op": "trash", "paths": [self.path("Tax 2025"), self.path("Photos")]})
+        files_dir = os.path.join(self.data_home, "Trash", "files")
+        locked = os.path.join(files_dir, "Tax 2025", "locked")
+        os.chmod(locked, 0o500)
+        try:
+            done = self.terminal(self.helper.call({"id": self.next_id(), "op": "emptytrash"}))
+        finally:
+            os.chmod(locked, 0o700)
+        self.assertEqual(done["t"], "done")
+        self.assertEqual(done["left"], 1)
+        self.assertEqual([item["path"] for item in done["failed"]], [os.path.join(files_dir, "Tax 2025")])
+        self.assertIn("ssn.txt", done["failed"][0]["message"])
+        self.assertEqual(os.listdir(os.path.join(self.data_home, "Trash", "info")), ["Tax 2025.trashinfo"])
+        self.assertEqual(os.listdir(files_dir), ["Tax 2025"])
+        msgs = self.helper.call({"id": self.next_id(), "op": "trashinfo"})
+        self.assertEqual([m for m in msgs if m["t"] == "trash"][0]["count"], 1, "the trash count stays right")
+
     def test_emptytrash_only_touches_listed_mounts(self):
         volume = tempfile.mkdtemp()
         try:
