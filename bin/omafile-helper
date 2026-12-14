@@ -370,22 +370,20 @@ def op_watch(req):
     except OSError as e:
         send_error(req_id, errno_code(e), e.strerror or str(e), path)
         return
-    old = None
     with WATCH_LOCK:
-        old = WATCHES.get(path)
-        handle = start_watch(req_id, path_bytes)
-        WATCHES[path] = handle
+        old = WATCHES.pop(req_id, None)
+        WATCHES[req_id] = start_watch(req_id, path_bytes)
     if old:
         stop_watch(old)
 
 def op_unwatch(req):
-    path = req.get("path")
+    target = req.get("target")
     with WATCH_LOCK:
-        handle = WATCHES.pop(path, None)
+        handle = WATCHES.pop(target, None)
     if handle:
         stop_watch(handle)
     else:
-        send_error(req["id"], "EINVAL", "no such watch", path)
+        send_error(req["id"], "EINVAL", "no such watch")
 
 def op_stat(req):
     req_id = req["id"]
@@ -4904,16 +4902,8 @@ def op_cancel(req):
     if ev is not None:
         ev.set()
     else:
-        handle = None
-        key = None
         with WATCH_LOCK:
-            for pth, h in WATCHES.items():
-                if h.req_id == target:
-                    handle = h
-                    key = pth
-                    break
-            if key is not None:
-                del WATCHES[key]
+            handle = WATCHES.pop(target, None)
         if handle:
             stop_watch(handle, cancelled=True)
     send_done(req_id)

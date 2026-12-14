@@ -328,8 +328,9 @@ Item {
   }
 
   function unwatch(watchId, path) {
-    if (watchId) releasePending(watchId)
-    if (path) sendOneWay({ op: "unwatch", path: path })
+    if (!watchId) return
+    releasePending(watchId)
+    sendOneWay({ op: "unwatch", target: watchId })
   }
 
   function statPaths(paths, onResult, pin, onError) {

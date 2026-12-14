@@ -3454,9 +3454,39 @@ class WatchTests(HelperTestCase):
                 break
         self.assertIsNotNone(changed)
         unwatch_id = self.next_id()
-        self.helper.send({"id": unwatch_id, "op": "unwatch", "path": watch_dir})
+        self.helper.send({"id": unwatch_id, "op": "unwatch", "target": watch_id})
         final = self.helper.collect_until(watch_id)
         self.assertEqual(final[-1]["t"], "done")
+
+    def changes_for(self, ids, seconds=2.0):
+        seen = {i: [] for i in ids}
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            try:
+                obj = self.helper.q.get(timeout=max(0.01, deadline - time.time()))
+            except queue.Empty:
+                break
+            if obj.get("id") in seen:
+                seen[obj["id"]].append(obj["t"])
+        return seen
+
+    def test_two_watches_on_one_folder_are_independent(self):
+        watch_dir = self.path("shared")
+        os.makedirs(watch_dir)
+        first, second = self.next_id(), self.next_id()
+        self.helper.send({"id": first, "op": "watch", "path": watch_dir})
+        self.helper.send({"id": second, "op": "watch", "path": watch_dir})
+        time.sleep(0.3)
+        open(os.path.join(watch_dir, "one"), "w").close()
+        seen = self.changes_for([first, second])
+        self.assertEqual(seen[first], ["changed"], "a second pane does not end the first watch")
+        self.assertEqual(seen[second], ["changed"])
+        self.helper.send({"id": self.next_id(), "op": "unwatch", "target": first})
+        time.sleep(0.3)
+        open(os.path.join(watch_dir, "two"), "w").close()
+        seen = self.changes_for([first, second])
+        self.assertEqual(seen[first], ["done"])
+        self.assertEqual(seen[second], ["changed"], "one pane leaving keeps the other watching")
 
 class DesktopEntryTests(unittest.TestCase):
     def load_helper(self, data_home):
