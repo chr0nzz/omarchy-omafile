@@ -3488,6 +3488,89 @@ ShellRoot {
         browser.closeDialog()
       }
 
+      function test_9zm_onlyTheNewestRepliesAreUsed() {
+        waitRows()
+        mock.statItems = {
+          "/tmp/alpha.yml": { kind: "f", size: 30, mtime: 300, atime: 300, ctime: 300,
+            mode: 33188, uid: 1000, gid: 1000, owner: "me", group: "me", mime: "text/yaml" },
+          "/tmp/beta.png": { kind: "f", size: 40, mtime: 300, atime: 300, ctime: 300,
+            mode: 33152, uid: 1000, gid: 1000, owner: "me", group: "me", mime: "image/png" },
+          "/tmp/docs/other.txt": { kind: "f", size: 10, mtime: 100, atime: 100, ctime: 100,
+            mode: 33261, uid: 1000, gid: 100, owner: "me", group: "wheel" }
+        }
+        mock.identityInfo = { uid: 1000, user: "me", groups: ["me", "wheel"], root: false,
+          allUsers: ["daemon", "me", "root"], allGroups: ["me", "nogroup", "users", "wheel"] }
+        var alphaIndex = -1
+        var betaIndex = -1
+        for (var i = 0; i < pane().rows.length; i++) {
+          if (pane().rows[i][0] === "alpha.yml") alphaIndex = i
+          if (pane().rows[i][0] === "beta.png") betaIndex = i
+        }
+        mock.calls = []
+        mock.heldStats = []
+        mock.holdPinnedStats = true
+        pane().setCursor(alphaIndex, false, false)
+        browser.showProperties(pane().cursorEntry())
+        browser.closeDialog()
+        browser.showProperties(pane().cursorEntry())
+        compare(mock.heldStats.length, 2)
+        mock.holdPinnedStats = false
+        mock.releaseHeldStat(1)
+        var newest = browser.propsInfo.pin
+        verify(newest.indexOf("pin:/tmp/alpha.yml:") === 0)
+        mock.releaseHeldStat(0)
+        compare(browser.propsInfo.pin, newest, "an older reply for the same item does not replace a newer one")
+        var released = mock.called("unpin")
+        verify(released !== null && released.args[0] !== newest, "the item the older reply held is let go")
+        mock.heldStats = []
+        browser.closeDialog()
+
+        mock.guardFolders = { "/tmp/alpha.yml": "/tmp" }
+        mock.heldGuards = []
+        mock.holdGuards = true
+        browser.showProperties(pane().cursorEntry())
+        browser.closeDialog()
+        mock.guardFolders = {}
+        browser.showProperties(pane().cursorEntry())
+        compare(mock.heldGuards.length, 2)
+        mock.holdGuards = false
+        mock.heldGuards[1]()
+        mock.heldGuards[0]()
+        compare(findChild(browser, "propsPanel").guardFolder, "", "an older folder check does not replace a newer one")
+        mock.heldGuards = []
+        browser.closeDialog()
+
+        pane().setCursor(alphaIndex, false, false)
+        browser.showProperties(pane().cursorEntry())
+        tryVerify(function () { return browser.propsInfo !== null && browser.propsIdentity !== null }, 3000)
+        wait(200)
+        mouseClick(findChild(browser, "securityTab"))
+        wait(200)
+        mouseClick(findChild(browser, "inheritButton"))
+        var flick = findChild(browser, "propsFlick")
+        wait(200)
+        flick.contentY = Math.max(0, flick.contentHeight - flick.height)
+        wait(200)
+        var field = findChild(browser, "inheritPathField")
+        tryVerify(function () { return field.visible }, 3000)
+        field.text = "docs/other.txt"
+        mock.heldStats = []
+        mock.holdPlainStats = true
+        mouseClick(findChild(browser, "inheritUseButton"))
+        compare(mock.heldStats.length, 1)
+        pane().setCursor(betaIndex, false, false)
+        browser.showProperties(pane().cursorEntry())
+        tryVerify(function () { return browser.propsInfo !== null && browser.propsInfo.path === "/tmp/beta.png" }, 3000)
+        mock.holdPlainStats = false
+        mock.releaseHeldStat(0)
+        wait(100)
+        var panel = findChild(browser, "propsPanel")
+        compare(panel.editBits, 384, "a template read for the item shown before is not applied here")
+        verify(!panel.confirmOpen, "and nothing waits to be applied")
+        mock.heldStats = []
+        browser.closeDialog()
+      }
+
       function test_8b_pickSaveNamesStayInTheFolder() {
         mock.calls = []
         browser.pickerRequest = { mode: "save", result: "/run/u.json", currentFolder: "/tmp", currentName: "x.txt" }

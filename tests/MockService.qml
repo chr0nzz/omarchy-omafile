@@ -124,9 +124,10 @@ QtObject {
   property var devices: ({})
   property int pinCount: 0
   property bool holdPinnedStats: false
+  property bool holdPlainStats: false
   property bool pinRefused: false
   property var heldStats: []
-  function statPaths(paths, cb, pin) {
+  function statPaths(paths, cb, pin, onError) {
     record("statPaths", [paths])
     var items = paths.map(function (p) {
       var item = mock.statItems[p] || { error: "ENOENT" }
@@ -135,7 +136,7 @@ QtObject {
       if (pin === true && !out.error && !mock.pinRefused) out.pin = "pin:" + p + ":" + (++mock.pinCount)
       return out
     })
-    if (pin === true && holdPinnedStats) {
+    if ((pin === true && holdPinnedStats) || (pin !== true && holdPlainStats)) {
       var next = heldStats.slice()
       next.push(function () { if (cb) cb(items) })
       heldStats = next
@@ -149,9 +150,18 @@ QtObject {
   }
   function unpin(token) { record("unpin", [token]) }
   property var guardFolders: ({})
+  property bool holdGuards: false
+  property var heldGuards: []
   function folderGuard(path, onResult, onError) {
     record("folderGuard", [path])
-    if (onResult) onResult({ folder: guardFolders[path] !== undefined ? guardFolders[path] : null })
+    var reply = { folder: guardFolders[path] !== undefined ? guardFolders[path] : null }
+    if (holdGuards) {
+      var next = heldGuards.slice()
+      next.push(function () { if (onResult) onResult(reply) })
+      heldGuards = next
+      return
+    }
+    if (onResult) onResult(reply)
   }
   property var identityInfo: ({ uid: 1000, user: "me", groups: ["me", "wheel"], root: false,
     allUsers: ["daemon", "me", "root"], allGroups: ["me", "nogroup", "users", "wheel"] })

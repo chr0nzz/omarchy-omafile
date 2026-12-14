@@ -2108,6 +2108,7 @@ Item {
   }
 
   property var propsInfo: null
+  property int propsGeneration: 0
   property real propsBytes: 0
   property int propsFiles: 0
   property int propsDirs: 0
@@ -2132,10 +2133,12 @@ Item {
     })
   }
   function refreshPropsInfo(path) {
+    var generation = ++propsGeneration
     service.statPaths([path], function (items) {
       var item = items && items.length > 0 ? items[0] : null
       if (!item) return
-      if (root.dialogMode !== "properties" || !root.dialogPayload || root.dialogPayload.path !== path) {
+      if (generation !== root.propsGeneration || root.dialogMode !== "properties" || !root.dialogPayload
+          || root.dialogPayload.path !== path) {
         if (item.pin) service.unpin(item.pin)
         return
       }

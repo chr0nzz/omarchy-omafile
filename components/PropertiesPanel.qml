@@ -38,6 +38,9 @@ Column {
   property string editOwner: ""
   property bool recursive: false
   property bool busy: false
+  property bool reading: false
+  property int guardGeneration: 0
+  property int inheritGeneration: 0
   property string errorText: ""
   property string tab: "general"
   property bool choosingOpener: false
@@ -49,6 +52,8 @@ Column {
     choosingOpener = false
     errorText = ""
     inheritNotice = ""
+    reading = false
+    inheritGeneration++
     probeFoldersAbove()
   }
 
@@ -184,12 +189,13 @@ Column {
 
   function probeFoldersAbove() {
     guardFolder = ""
+    var generation = ++guardGeneration
     if (!service || !entry) return
     var path = String(entry.path || "")
     if (path === "") return
     var home = String(Quickshell.env("HOME") || "")
     service.folderGuard(path, function (m) {
-      if (!panel.entry || String(panel.entry.path || "") !== path) return
+      if (generation !== panel.guardGeneration || !panel.entry || String(panel.entry.path || "") !== path) return
       panel.guardFolder = m && m.folder ? panel.showFolder(String(m.folder), home) : ""
     })
   }
@@ -221,16 +227,18 @@ Column {
   }
 
   function inheritFrom() {
-    if (!service || !entry || busy) return
+    if (!service || !entry || busy || reading) return
     var source = inheritSource()
     if (source === "") {
       errorText = "Enter the path to copy permissions from"
       return
     }
-    busy = true
+    reading = true
     errorText = ""
+    var generation = ++inheritGeneration
     service.statPaths([source], function (items) {
-      panel.busy = false
+      if (generation !== panel.inheritGeneration) return
+      panel.reading = false
       var from = items && items.length > 0 ? items[0] : null
       if (!from || from.error) {
         panel.errorText = "Could not read " + Model.basename(source)
@@ -250,6 +258,10 @@ Column {
       panel.inheritOpen = false
       if (panel.dirty) panel.confirmOpen = true
       else panel.errorText = "Those permissions are already the same here"
+    }, false, function () {
+      if (generation !== panel.inheritGeneration) return
+      panel.reading = false
+      panel.errorText = "Could not read " + Model.basename(source)
     })
   }
 
@@ -276,7 +288,7 @@ Column {
   }
 
   function apply() {
-    if (!service || !entry || !held || busy || !dirty) return
+    if (!service || !entry || !held || busy || reading || !dirty) return
     busy = true
     errorText = ""
     var path = entry.path
@@ -943,7 +955,7 @@ Column {
           objectName: "inheritUseButton"
           anchors.right: parent.right
           anchors.verticalCenter: parent.verticalCenter
-          text: panel.busy ? "Reading" : "Use"
+          text: panel.reading ? "Reading" : "Use"
           bordered: true
           onClicked: panel.inheritFrom()
         }
