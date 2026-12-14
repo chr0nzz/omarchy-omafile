@@ -364,6 +364,16 @@ class ArchiveWorkflow(unittest.TestCase):
         self.call("create", format="zip", sources=[source], password="test-only", aes=False)
         self.assertEqual(["ZipCrypto"], methods())
 
+    def test_changing_an_archive_keeps_its_permissions(self):
+        self.call("create", format="zip", sources=[self.file("keep.txt", "k")])
+        self.archive.chmod(0o600)
+        self.call("add", sources=[self.file("more.txt", "m")])
+        self.assertEqual(0o600, self.archive.stat().st_mode & 0o7777)
+        self.archive.chmod(0o640)
+        self.call("move", members=["more.txt"], dest=str(self.dest))
+        self.assertEqual(0o640, self.archive.stat().st_mode & 0o7777)
+        self.assertEqual({"keep.txt"}, {r["path"] for r in self.call("list")["rows"]})
+
     def test_tar_dot_prefix(self):
         self.archive = self.base / "bundle.tar"
         with tarfile.open(self.archive, "w") as archive:

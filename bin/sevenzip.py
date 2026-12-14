@@ -780,12 +780,14 @@ def edit(exe, path, version, kind, event, update):
         if version is not None:
             if stamp(path) != version:
                 raise ArchiveError("Archive changed; original left untouched")
-            copy_snapshot(path, None, path.lstat(), working, event)
+            original = path.lstat()
+            copy_snapshot(path, None, original, working, event)
         update(working)
         checked(event)
         if version is None:
             os.link(working, path)
         elif stamp(path) == version:
+            os.chmod(working, stat.S_IMODE(original.st_mode) & 0o777)
             os.replace(working, path)
         else:
             raise ArchiveError("Archive changed; original left untouched")
