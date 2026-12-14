@@ -1091,15 +1091,16 @@ Item {
   function askClearRecent() {
     if (picking || !service) return
     confirmAction = "clearrecent"
-    confirm.message = "Clear all local files and folders from Recent? The files and folders will stay on disk."
+    confirm.message = "Clear all local files and folders from Recent, and Omafile's recent folders? The files and folders will stay on disk."
     confirm.confirmText = "Clear Recent"
     dialogPayload = null
     confirm.opened = true
   }
   function forgetRecent(paths) {
     if (picking || !service || (paths !== null && !paths.length)) return
-    service.forgetRecent(paths, function () {
-      root.statusText = paths === null ? "Recent cleared" : "Removed from Recent"
+    service.forgetRecent(paths, function (m) {
+      if (paths === null) root.statusText = m.removed > 0 ? "Recent cleared" : "No files in Recent, recent folders cleared"
+      else root.statusText = m.removed > 0 ? "Removed from Recent" : "Nothing removed, already gone from Recent"
     }, function (m) { root.statusText = m.message || "Could not update Recent" })
   }
   function performEmptyTrash() {

@@ -3764,6 +3764,9 @@ def forget_recent(history, paths):
         try:
             with os.fdopen(fd, "wb") as out:
                 out.write(data)
+                out.flush()
+                os.fchmod(out.fileno(), stat.S_IMODE(before.st_mode))
+                os.fsync(out.fileno())
             if version(os.lstat(history)) != version(before):
                 raise ValueError("Recent history changed; try again")
             os.replace(pending, history)

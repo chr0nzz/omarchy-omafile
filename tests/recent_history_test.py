@@ -1,5 +1,7 @@
 import importlib.machinery
 import importlib.util
+import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -53,6 +55,26 @@ class RecentHistory(unittest.TestCase):
             self.assertEqual(self.request(**fields)["code"], "EINVAL")
         self.assertEqual(self.request(paths=[])["removed"], 0)
         self.assertEqual(self.history.read_bytes(), unchanged)
+
+    def test_rewrite_keeps_the_mode_and_reaches_the_disk_before_replacing(self):
+        self.history.write_text('<xbel><bookmark href="file:///a/one"/><bookmark href="file:///a/two"/></xbel>')
+        self.history.chmod(0o644)
+        synced = []
+        real_fsync, real_replace = os.fsync, os.replace
+        def fsync(fd):
+            synced.append(os.readlink("/proc/self/fd/%d" % fd))
+            real_fsync(fd)
+        def replace(src, dst):
+            self.assertEqual(synced, [src])
+            self.assertEqual(stat.S_IMODE(os.stat(src).st_mode), 0o644)
+            real_replace(src, dst)
+        with patch.object(self.helper.os, "fsync", side_effect=fsync), \
+                patch.object(self.helper.os, "replace", side_effect=replace):
+            self.assertEqual(self.request(paths=["/a/one"])["removed"], 1)
+        self.assertEqual(stat.S_IMODE(self.history.stat().st_mode), 0o644)
+        self.history.chmod(0o600)
+        self.assertEqual(self.request(all=True)["removed"], 1)
+        self.assertEqual(stat.S_IMODE(self.history.stat().st_mode), 0o600)
 
     def test_missing_or_malformed_history(self):
         self.assertEqual(self.request(all=True)["removed"], 0)

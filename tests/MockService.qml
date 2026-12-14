@@ -77,9 +77,11 @@ QtObject {
   }
   function forgetRecent(paths, onDone, onError) {
     record("forgetRecent", [paths])
-    recentItems = paths === null ? [] : recentItems.filter(row => paths.indexOf(row[6]) < 0)
+    var kept = paths === null ? [] : recentItems.filter(row => paths.indexOf(row[6]) < 0)
+    var removed = recentItems.length - kept.length
+    recentItems = kept
     recentHistoryChanged()
-    onDone({})
+    onDone({ removed: removed })
   }
   property var watchCallback: null
   function watchDirectory(path, onChanged) { watchCallback = onChanged; return 3 }
