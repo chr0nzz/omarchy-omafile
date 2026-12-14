@@ -324,6 +324,34 @@ class ArchiveWorkflow(unittest.TestCase):
         with zipfile.ZipFile(self.archive) as archive:
             self.assertEqual(["first.txt", "second.txt"], sorted(archive.namelist()))
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Omafile helper requires Linux")
+    def test_copying_a_search_result_delivers_only_that_item(self):
+        handler = runpy.run_path(str(Path(z.__file__).with_name("omafile-helper")))["op_sevenzip"]
+        api = handler.__globals__
+        events = []
+        def receive(msg):
+            events.append(msg)
+            if msg["t"] == "conflict":
+                api["op_resolve"](dict(id=msg["id"], seq=msg["seq"], action="overwrite", applyAll=False))
+        with zipfile.ZipFile(self.archive, "w") as archive:
+            archive.writestr("a/b/c.txt", "wanted\n")
+            archive.writestr("a/b/other.txt", "not selected\n")
+            archive.writestr("a/d/e.txt", "in a chosen folder\n")
+        (self.dest / "b").mkdir()
+        (self.dest / "b" / "my-thesis.docx").write_text("years of work\n")
+        with patch.dict(api, {"sevenzip_program": lambda: self.exe, "emit": receive}):
+            handler(dict(id=1, path=str(self.archive), action="list", folder="a", query="c.txt"), threading.Event())
+            self.assertEqual(["a/b/c.txt"], [r["path"] for r in events[-1]["rows"]])
+            events.clear()
+            handler(dict(id=2, path=str(self.archive), action="extract", folder="a", dest=str(self.dest),
+                         members=["a/b/c.txt", "a/d", "a/d/e.txt"]), threading.Event())
+        self.assertEqual(["done"], [e["t"] for e in events if e["t"] in ("done", "error")], events)
+        self.assertEqual([], [e for e in events if e["t"] == "conflict"])
+        self.assertEqual("wanted\n", (self.dest / "c.txt").read_text())
+        self.assertEqual("in a chosen folder\n", (self.dest / "d" / "e.txt").read_text())
+        self.assertEqual(["my-thesis.docx"], os.listdir(self.dest / "b"))
+        self.assertEqual(["b", "c.txt", "d"], sorted(os.listdir(self.dest)))
+
     def test_tar_dot_prefix(self):
         self.archive = self.base / "bundle.tar"
         with tarfile.open(self.archive, "w") as archive:

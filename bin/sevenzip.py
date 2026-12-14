@@ -1007,7 +1007,12 @@ def process_at(exe, req, event, conflict, deliver, warn, original, layer=None, p
             if stamp(path) != version:
                 raise ArchiveError("Archive changed during extraction")
             checked(event)
-            outputs = list((stage / prefix).iterdir()) if (stage / prefix).is_dir() else []
+            if req.get("members") is None:
+                outputs = list((stage / prefix).iterdir()) if (stage / prefix).is_dir() else []
+            else:
+                picked = set(req["members"])
+                outputs = [stage / n for n in dict.fromkeys(req["members"])
+                           if not any(p in picked for p in parents(n)) and os.path.lexists(stage / n)]
             archive = path.resolve()
             private = work.resolve()
             for item in outputs:
