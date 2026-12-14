@@ -38,8 +38,25 @@ exactly one `done` or `error`.
 {"id": 17, "t": "error", "code": "EACCES", "message": "Permission denied", "path": "/root"}
 ```
 
-`code` is the errno name where one applies, otherwise one of `EINVAL`, `ECANCELED`,
-`EUNSUPPORTED`, `EINTERNAL`, `EFAIL`.
+`code` is the errno name where one applies, such as `ENOENT`, `EACCES`, `EINVAL`,
+`ECANCELED`, `ETIMEDOUT`, `ESTALE`, `EBUSY`, `EAGAIN`, `E2BIG`, `EFBIG`, `ENOTDIR` or `EISDIR`.
+The helper's own codes:
+
+| Code | Meaning |
+|---|---|
+| `EUNSUPPORTED` | Unknown op, or a tool it needs is missing |
+| `EINTERNAL` | Unexpected failure inside the helper |
+| `EFAIL` | A tool failed; `message` has its output |
+| `ECONFLICT` | `writetext`: the file changed or was deleted since it was read |
+| `EBINARY` | `readtext`: not text the editor can keep exactly |
+| `ELONGLINE` | `readtext`: a line over 20,000 characters |
+| `EMOUNT` | udisks could not mount, unmount or power off |
+| `ELOCK` | The drive was unmounted, but udisks could not lock it |
+| `EUNLOCK` | udisks could not unlock the drive |
+| `EPASSPHRASE` | Wrong passphrase |
+| `EAUTH` | Authentication failed or was cancelled |
+| `ELNKR` | `linkoder` failed |
+| `E7ZIP` | `sevenzip` failed |
 
 When the helper exits, the shell fails every request it had not answered yet with
 `{"t": "error", "code": "EHELPER", "message": "The file helper stopped"}`.
@@ -101,7 +118,7 @@ cost a round trip per file on a network share. The shell stats items on demand.
 
 ```
 {"id": N, "op": "watch", "path": "/some/dir"}
-{"id": N, "op": "unwatch", "path": "/some/dir"}
+{"id": N, "op": "unwatch", "target": W}
 ```
 
 `watch` is a long-lived subscription that emits
@@ -111,7 +128,9 @@ not flood the shell. `names` may be empty, meaning the caller should relist. Wat
 uses inotify through ctypes and falls back to a 2 second scandir poll when inotify is
 unavailable. On GVFS paths the poll compares names only (no per-entry stat), so a
 file modified in place does not emit an event until it is renamed or replaced.
-`unwatch` ends the subscription and replies `done` on the watch's own id.
+Each watch is its own subscription, so two watches on one folder are independent.
+`unwatch` ends the watch whose id is `target` and replies `done` on the watch's own id,
+or `EINVAL` on its own id when there is no such watch.
 
 ### stat
 
@@ -217,7 +236,7 @@ With `privileged: true` and the `pin` that `stat` gave for the item, the change 
 
 The change is made on the held item, and its handle is the standard input of the elevated command. Before any prompt the path is looked up again through its parent folder handle, and the request is refused with `ESTALE` unless it still leads to the held item with the owner and group that were shown. The handle keeps the item alive, so a replacement cannot reuse its inode number. Without `pin` the request is refused with `EINVAL`, and with a token that is no longer held with `ESTALE`. `chown` acts on the handle and is never given the path, so swapping a folder in the path while the prompt is open cannot redirect the change. For a file or folder `chown` opens the handle, checks `--from` and makes the change through that one open item, so the check and the change cannot land on different items. The `--from` pair is the owner and group that were shown, so a change made while the prompt is open is left alone, and the helper reports it with `ESTALE` instead of success. `recursive` is refused with `EINVAL` before any prompt: `chown -R` checks each entry and then changes it by name, so an entry swapped in between would be changed unchecked. The route is refused with `EPERM`, before any prompt, when a folder in the path belongs to someone other than root or you, or is writable by group or others without the sticky bit, since that user could swap the item while the prompt is open. `guard` reports that folder ahead of time. A missing path gives `ENOENT` here as elsewhere.
 
-Two minutes are allowed for the prompt. When they run out the helper stops the prompt's process group and reports `ETIMEDOUT`. If the kernel refuses that because the authentication went through and `chown` is already running as root, the helper waits for it and reports its real result instead. When the helper's standard input closes it does the same for every open prompt, starts no new one, and waits for each before exiting, so a stopped prompt is reported as `ECANCELED` and a change already running as root with its real result. If the helper is killed outright, `pkexec` is stopped by the kernel: it sets its own parent-death signal to `SIGTERM` before it asks polkit, and that setting is cleared only when it switches to root after the authentication, so a `chown` already running as root finishes. Errors: `EAUTH` when the authentication fails or is cancelled, `ETIMEDOUT` when the prompt goes unanswered, `ECANCELED` when Omafile closes during the prompt, `ESTALE` as above, `EUNSUPPORTED` when `pkexec` or `chown` is missing, and `EPERM` with the tool's message for anything else.
+Two minutes are allowed for the prompt. When they run out the helper stops the prompt's process group and reports `ETIMEDOUT`. If the kernel refuses that because the authentication went through and `chown` is already running as root, the helper waits for it and reports its real result instead. When the helper's standard input closes, or it gets `SIGTERM`, it does the same for every open prompt, starts no new one, and waits for each before exiting, so a stopped prompt is reported as `ECANCELED` and a change already running as root with its real result. If the helper is killed outright, `pkexec` is stopped by the kernel: it sets its own parent-death signal to `SIGTERM` before it asks polkit, and that setting is cleared only when it switches to root after the authentication, so a `chown` already running as root finishes. Errors: `EAUTH` when the authentication fails or is cancelled, `ETIMEDOUT` when the prompt goes unanswered, `ECANCELED` when Omafile closes during the prompt, `ESTALE` as above, `EUNSUPPORTED` when `pkexec` or `chown` is missing, and `EPERM` with the tool's message for anything else.
 
 The request goes to polkit's `org.freedesktop.policykit.exec` action, whose policy is `auth_admin` with no `_keep`, so nothing is remembered once the dialog closes and the next change is asked for again. A cancelled prompt ends `pkexec` without running anything. An expired prompt, or one left open when the helper closes or is killed, is stopped as above, so no prompt is left waiting behind the window. The password is never held by omafile: keystrokes reach the session's polkit agent and PAM, and the helper only ever passes a handle and numeric ids.
 
@@ -250,7 +269,8 @@ the shell cancels it when Properties closes.
 {"id": N, "op": "copy", "sources": ["/a/x"], "dest": "/b", "conflict": "ask"}
 ```
 
-`conflict` is `ask`, `overwrite`, `skip` or `rename`. Streams
+`conflict` is `ask`, `overwrite`, `skip` or `rename`. `overwrite` replaces clashing files
+and merges clashing folders without asking. Streams
 `{"t": "progress", "bytes": B, "total": T, "files": F, "filesTotal": FT, "current": "/a/x", "rate": R}`
 at most ten times per second.
 
@@ -266,23 +286,39 @@ and pauses that job until the caller sends:
 as `cancel`. The first time a folder meets a folder of the same name in a job, the
 conflict has `"folders": true` and asks how every folder in the job is handled: `merge`
 merges them from then on, `overwrite` goes on to an ordinary conflict for each one, and
-any other answer cancels the job. `applyAll` is ignored on this question. A later
-`applyAll` of `overwrite` still asks before a file replaces a folder. A `resolve` without the matching `seq`, or a second answer to the same
-conflict, is ignored. Terminal response is
-`{"t": "done", "copied": C, "skipped": S, "errors": [{"path": P, "message": M}], "created": [{"source": S, "path": P}]}`.
+any other answer cancels the job. `applyAll` is ignored on this question. `applyAll` of
+`overwrite` given on a conflict whose destination is a file never replaces a folder: each
+folder is still asked about. Given on a conflict whose destination is a folder, it covers
+later folders too. After every answer the destination is looked up again, and the
+conflict is asked again when its device, inode or type changed. A `resolve` without the
+matching `seq`, or a second answer to the same conflict, is ignored. Terminal response is
+`{"t": "done", "copied": C, "skipped": S, "errors": [{"path": P, "message": M}], "kept": [{"path": P, "message": M}], "created": [{"source": S, "path": P}]}`.
 `created` lists each top-level item the job actually placed and where, after any
-renaming. Merged folders and skipped items are left out, so undo can act on exactly
-what the job made.
+renaming. Merged folders, skipped items and items with errors or kept parts are left
+out, so undo can act on exactly what the job made. `kept` lists, at most 50, source
+items a `move` copied but left in place: a file that changed during the move, a folder
+that still holds something, or another filesystem mounted inside. A cancelled job ends
+with `{"t": "error", "code": "ECANCELED"}` carrying the same `copied`, `skipped`, `errors`,
+`kept` and `created` for what it did before the cancel.
 
 Overwriting a file writes a `.omafile-part-*` temporary file next to it and renames it
 over the old one only when the copy is complete. Without overwrite, names are placed
 with `renameat2(RENAME_NOREPLACE)`, so an existing file is never replaced. The
 destination folder is opened safely and checked to be the folder that was looked at,
-and a source whose name is `.` or `..` is refused.
+and a source whose name is `.` or `..` is refused. A folder that appears at the
+destination after the check, outside a merge, is a conflict like any other. Merging
+never changes the mode or times of a folder that already existed. Replacing a folder
+removes it as `delete` does, and stops when something in it cannot be removed.
 
-`move` renames within a filesystem and falls back to copy then unlink across
-filesystems. It never calls `os.rename` blindly across devices. Copy preserves mode and
-timestamps and uses `os.copy_file_range` with a `shutil.copyfileobj` fallback.
+Copying sets the mode and times of what it makes. For a source you do not own, setuid
+and setgid are cleared and the umask applies. Data goes through `os.copy_file_range`
+with an `os.read` and `write_all` fallback.
+
+`move` renames within a filesystem. Across filesystems it copies each item, using the
+`conflict` answer already given for it, then removes each copied file at its leaf after
+checking its device, inode, size and modification time against the file it copied, and
+removes each folder with `rmdir` only when it is empty. It never enters another
+filesystem mounted inside a folder. Whatever stays is listed in `kept`.
 
 A source that is the destination itself, such as a paste back into the same folder,
 never goes through `conflict`: `copy` writes a renamed copy beside it and `move` skips it.
@@ -344,8 +380,10 @@ byte, that is not UTF-8, or that has a carriage return outside a Windows line en
 adding the byte order mark when `bom` is set. Unless `force` is set, the file must still be the
 one `expect` describes, or it fails with `ECONFLICT` and `message` `changed` or `deleted`. A file
 you own with one link is replaced: the text goes to a new temporary file in the same folder with
-the old permissions and group, is synced, and is renamed over the old one. A file with more links, or one you
-do not own, is overwritten in place. A link or anything else that is not a regular file is
+the old permissions and group, is synced, and is renamed over the old one. A file with more links,
+one you do not own, or one whose folder refuses the temporary file is overwritten in place,
+after its new length is reserved with `posix_fallocate`, so running out of space leaves the
+old contents. A link or anything else that is not a regular file is
 refused with `EINVAL`, even with `force`. Replies `done` with the new `ino`, `dev`, `mtimeNs` and
 `size`. Text over 8 MB, or text that cannot be UTF-8, fails with `EFBIG` or `EINVAL`.
 
@@ -380,21 +418,34 @@ are and copies when they are not.
 ```
 {"id": N, "op": "trash", "paths": ["/a/x"]}
 {"id": N, "op": "delete", "paths": ["/a/x"]}
-{"id": N, "op": "restore", "items": ["x.trashinfo"]}
+{"id": N, "op": "restore", "items": [{"name": "x", "files": "/home/me/.local/share/Trash/files", "dev": "2049", "ino": "1234"}]}
 ```
 
 `trash`, `delete` and `restore` open folders as described in Path safety.
 `trash` implements the freedesktop trash specification directly: `$XDG_DATA_HOME/Trash`
 with `files/` and `info/`, a `DeletionDate` in local time, `%`-encoded paths in
 `Path=`, and de-duplicated names. Files on another filesystem go to that volume's
-`.Trash-$uid/`. `delete` is permanent and the plugin only sends it after an explicit
-confirmation. Deleting an item that sits directly in a trash `files/` directory also removes
-its `.trashinfo`, so the trash count stays right. Both reply `{"t": "done", "results": [{"path": P, "ok": true}]}`. A successful `trash`
-result also carries `trashinfo`, the name of the `.trashinfo` entry it created, so the
-caller can hand that exact name back to `restore` and undo the deletion. `restore`
-never replaces a file that is back at the original path (`EEXIST`), recreates missing
-parent folders safely, and refuses a `Path=` with `..`, or one outside the drive for a
-drive's trash, as `invalid trashinfo`. Its results carry the restored path.
+`.Trash-$uid/`. Moving to a trash on another filesystem uses the same copy as `move`. If
+part of the item stays behind, the result is not `ok`, and the part that moved stays in
+the trash with its `.trashinfo`. `delete` is permanent, and the plugin asks first unless
+`confirmDelete` is off. It removes folders through open folder handles and never enters
+another filesystem mounted inside. A result that is not `ok` carries `left`, at most 50
+`{"path", "message"}` entries for what stayed. Deleting an item that sits directly in a
+trash `files/` directory also removes its `.trashinfo` once the item is gone, so the trash
+count stays right. Both reply `{"t": "done", "results": [{"path": P, "ok": true}]}`. A
+successful `trash` result also carries `trashinfo`, the name of the `.trashinfo` entry it
+created, and `trash`, the trash folder it went to as `{"files", "dev", "ino"}`, with `dev`
+and `ino` as strings.
+
+Each `restore` item names the entry, with or without `.trashinfo`, and the trash folder
+it is in by the `dev` and `ino` of its `files` folder, as `trash` or `trashinfo` reported
+them. `files` is informational. An item without them is refused, and an item is only
+restored from the trash folder whose `files` folder has that device and inode, or fails
+with `that trash folder is not available`. `restore` never replaces a file that is back
+at the original path (`EEXIST`), recreates missing parent folders safely, and refuses a
+`Path=` with `..`, or one outside the drive for a drive's trash, as `invalid trashinfo`. A
+restore to another filesystem that leaves part behind keeps the `.trashinfo`. Results
+carry the restored path.
 
 ### trashinfo, emptytrash
 
@@ -403,13 +454,18 @@ drive's trash, as `invalid trashinfo`. Its results carry the restored path.
 {"id": N, "op": "emptytrash"}
 ```
 
-`trashinfo` replies `{"t": "trash", "count": C, "bytes": B, "infoDirs": [...]}`. With
+`trashinfo` replies `{"t": "trash", "count": C, "bytes": B, "infoDirs": [...], "roots": [...]}`,
+where `roots` lists each trash folder as `{"files", "dev", "ino"}` for `restore`. With
 `"items": true` it also sends `items`, at most 5,000, where each item is
 `{"name", "original", "deleted", "size", "kind"}`; the shell does not ask for them. The count comes from
 the `.trashinfo` entries, not the files, so `infoDirs` lists the directories to `watch` to
 be told when the trash changes. There is one per trash root, so a removable drive with its
 own trash adds an entry and the list changes when that drive is mounted or unmounted.
-`emptytrash` clears every trash directory it knows about and replies `done`.
+`emptytrash` removes every item in every trash folder it knows about through open folder
+handles, never entering another filesystem mounted inside, and removes an item's
+`.trashinfo` only once the item is gone. It replies `{"t": "done", "left": N, "failed":
+[{"path", "message"}]}`, where `left` counts the items that stayed and `failed` names at
+most 50 of them.
 
 ### baricon, barsettings
 
@@ -446,8 +502,9 @@ partial write cannot leave the shell without a config.
 {"id": N, "op": "symlink", "target": "/a/x", "path": "/b/x"}
 ```
 
-Each replies `done` with the resulting `path`, or `error`. `rename` refuses a `newName`
-that is not a plain name (`EINVAL`) and never replaces an existing item (`EEXIST`).
+Each opens the parent folder as described in Path safety and works relative to it, then
+replies `done` with the resulting `path`, or `error`. `rename` refuses a `newName` that is
+not a plain name (`EINVAL`) and never replaces an existing item (`EEXIST`).
 
 ### search
 
@@ -496,8 +553,9 @@ keep only those pixel chunks from the thumbnailer's output and add the `Thumb::`
 the shell never decodes metadata from a file it was shown. The shell shows images, including
 the full preview, only through this operation.
 
-On a miss the helper runs the system thumbnailer registered for the file's MIME type in
-`thumbnailers/*.thumbnailer` under `$XDG_DATA_HOME` and `$XDG_DATA_DIRS`, such as
+On a miss the helper runs the system thumbnailer registered for the file's MIME type in a
+`*.thumbnailer` file in `/usr/local/share/thumbnailers` or `/usr/share/thumbnailers`, owned by
+root and not writable by others, such as
 ffmpegthumbnailer for video or evince-thumbnailer for PDF. At most two run at once, each
 at a lower priority and for at most 20 seconds, never through a shell. A thumbnailer
 that fails leaves a marker in `fail/omafile-<version>/`, and a failure recorded there by
@@ -611,6 +669,13 @@ container, or on the device itself. It replies `done` with `locked`. Errors: `EI
 a bad device, `EUNSUPPORTED` without udisksctl, `ETIMEDOUT`, `EMOUNT` with udisks'
 message, and `ELOCK` when the unmount worked but the lock did not.
 
+When `udisksctl` does not answer in time, the helper stops it and checks the drive with
+`lsblk` for up to 30 seconds, since udisks finishes the change on its own. If the change
+happened, the helper carries on: an unmount goes on to the lock and the power off, an
+unlock goes on to the mount, and the reply is the real result. `ETIMEDOUT` means the
+change had not happened when the helper stopped checking. It may still happen, so check
+the drive again. `message` says which step was still running.
+
 ### unlockdev
 
 ```
@@ -624,7 +689,7 @@ device, and `path`, the mount point. When the mount fails, `path` is empty and `
 says why. The container stays unlocked. Errors: `EINVAL` for a bad device or an empty
 passphrase, `EPASSPHRASE` for a wrong passphrase, `EUNLOCK` with udisks' message,
 `EUNSUPPORTED` without udisksctl, and `ETIMEDOUT` after two minutes, which leaves time
-for a polkit prompt.
+for a polkit prompt, checked as for `unmountdev`.
 
 ### extract
 
@@ -747,6 +812,10 @@ The helper serves requests concurrently on worker threads. Listing, searching, d
 transfers each run on their own thread so a slow network mount never blocks the bar.
 Writes to stdout are serialized behind a single lock so lines never interleave.
 
+When standard input closes, or the helper gets `SIGTERM`, it stops reading requests,
+stops any `pkexec` prompt as described under `chown`, cancels every running job, and
+waits for every job to finish or cancel before it exits.
+
 ## Safety
 
 The helper runs with the invoking user's permissions. Its one escalation is the owner or
@@ -760,5 +829,6 @@ subprocess it does spawn is a fixed argv list of a trusted system tool, such as 
 {"id": N, "op": "clipimage", "dest": "/a", "type": "image/png"}
 ```
 
-Saves clipboard image bytes under a unique `Pasted image` name in `dest`. Replies
+Saves clipboard image bytes under a unique `Pasted image` name in `dest`. `dest` is opened
+as described in Path safety, and the file is created in it with `O_EXCL` and `O_NOFOLLOW`. Replies
 `clipimage` with `path`, then `done`. Accepts PNG, JPEG, WebP, GIF and BMP MIME types.
