@@ -41,6 +41,9 @@ exactly one `done` or `error`.
 `code` is the errno name where one applies, otherwise one of `EINVAL`, `ECANCELED`,
 `EUNSUPPORTED`, `EINTERNAL`, `EFAIL`.
 
+When the helper exits, the shell fails every request it had not answered yet with
+`{"t": "error", "code": "EHELPER", "message": "The file helper stopped"}`.
+
 ## Entry encoding
 
 Directory entries are positional arrays, not objects, because a large directory sends
@@ -125,7 +128,14 @@ yields an item with `error` set instead of the metadata fields.
 {"id": N, "op": "stat", "paths": ["/a"], "pin": true}
 ```
 
-With `pin: true` and a single path the item is opened through its parent folder handle with `O_PATH` and `O_NOFOLLOW`, described from that handle, and the handle is kept. The item then carries `pin`, a random token for `chmod` and `chown`. Properties asks this way, so the owner and group it shows belong to the held item. At most 8 items are held and the oldest is dropped first. An item that cannot be opened this way is described from `lstat` without `pin`.
+With `pin: true` and a single path the item is opened through its parent folder handle with `O_PATH` and `O_NOFOLLOW`, and the handle is kept. The item then carries `pin`, a random token for `chmod` and `chown`. Properties asks this way, so the mode, owner and group it shows belong to the held item. At most 8 items are held and the oldest is dropped first. An item that cannot be opened this way is described from `lstat` without `pin`.
+
+| Fields | Come from |
+|---|---|
+| `mode`, `uid`, `gid`, `owner`, `group`, `mtime`, `atime`, `ctime`, `nlink`, `disk`, `inode`, `dev` | The held handle |
+| `kind`, `size` | The held handle. For a symlink, what the path leads to when it is read |
+| `linkTarget` | The path, read with `readlink` |
+| `name`, `mime` | The path |
 
 ### unpin
 
@@ -134,6 +144,14 @@ With `pin: true` and a single path the item is opened through its parent folder 
 ```
 
 Releases an item held by `stat`. Replies `done`, also for a token that is not held.
+
+### guard
+
+```
+{"id": N, "op": "guard", "path": "/a/b"}
+```
+
+Replies `{"t": "guard", "folder": "/a"}` then `done`. The folders above `path` are opened one step at a time as under Path safety, following a trusted symlinked folder to where it leads, and each one gets the check the authenticated `chown` route makes: it belongs to root or you, and group and others cannot write to it unless it has the sticky bit. `folder` is the first one that fails, or `null`. A path that cannot be opened this way gets the error that route would give. Properties shows `folder` and offers no change that needs authentication while it is set.
 
 ### identity
 
@@ -165,9 +183,27 @@ Makes `handler` the default for `mime` through `gio mime`. `inode/directory` is 
 {"id": N, "op": "chmod", "path": "/a", "set": 420, "clear": 18, "recursive": false, "pin": "token", "restore": false}
 ```
 
-Adds the `set` bits and removes the `clear` bits from the permission bits of the item `stat` held under `pin`, and of everything under it when `recursive`. The path is looked up again through its parent folder handle first, and the request is refused with `ESTALE` unless it still leads to the held item. The change is then made on the held handle, never on the path, and a tree is walked from the held folder with `os.fwalk` through folder handles, so a file or folder put in its place cannot receive the change. Symlinks are skipped and never followed: each item inside is opened with `O_NOFOLLOW` and changed through that handle. Without `pin` the request is refused with `EINVAL`, and with a token that is no longer held with `ESTALE`. Replies `done` with `changed`.
+Adds the `set` bits and removes the `clear` bits from the permission bits of the item `stat` held under `pin`, and of everything under it when `recursive`. Nothing changes unless every check passes:
 
-`restore: true` puts bits back on the held item after a later step failed, and skips the path check, since the held item is the one that was changed. It applies to the item itself only, so `recursive` with it is refused with `EINVAL`.
+| Check | Refused with |
+|---|---|
+| `pin` is given | `EINVAL` |
+| The token is still held | `ESTALE` |
+| The held item is not a symlink of any kind | `EINVAL` |
+| The path, looked up again through its parent folder handle, still leads to the held item | `ESTALE` |
+| The held item's permission bits are still the ones `stat` reported | `ESTALE` |
+
+The item itself is changed through the held handle, never through the path. A tree is walked from the held folder: each folder is listed through a handle reopened from its own handle, and each item in it is opened by name from that listing handle with `O_NOFOLLOW` and changed through its own handle, so a file or folder put in its place cannot receive the change. Symlinks inside are skipped and never followed. Each folder, the held one included, gets the `set` bits before what is inside it is changed and loses the `clear` bits after, so taking away read or search permission does not stop the walk.
+
+| Bits | Held item | Folders inside | Everything else inside |
+|---|---|---|---|
+| setuid in `set` | Added | Not added | Not added |
+| setgid or sticky in `set` | Added | Added | Not added |
+| Other `set` bits, every `clear` bit | Applied | Applied | Applied |
+
+Replies `done` with `changed`, the number of items whose bits changed, `skipped`, the number of folders that could not be opened, and `skippedPaths`, the first 20 of them. What is inside a skipped folder is left as it was. An error part way through a tree also carries `changed`, the items already changed, and `failed`, the item it stopped at. Nothing is put back.
+
+`restore: true` puts bits back on the held item after a later step failed. It skips the path and permission bits checks, since the held item is the one that was changed. It applies to the item itself only, so `recursive` with it is refused with `EINVAL`.
 
 ### chown
 
@@ -175,11 +211,11 @@ Adds the `set` bits and removes the `clear` bits from the permission bits of the
 {"id": N, "op": "chown", "path": "/a", "owner": "name", "group": "name", "recursive": false, "privileged": false, "pin": "token"}
 ```
 
-`owner` and `group` are optional but one is required. Names or numeric ids. `pin` is required, as for `chmod`: the path must still lead to the held item or the request is refused with `ESTALE`, the item itself is changed through the held handle, and a tree is walked from the held folder through folder handles without following symlinks. A held symlink is refused with `EINVAL`. Replies `done` with `changed`, or `EPERM` when the caller may not make the change.
+`owner` and `group` are optional but one is required. Names or numeric ids. `pin` is required, as for `chmod`: the path must still lead to the held item or the request is refused with `ESTALE`, and a held symlink of any kind is refused with `EINVAL`. The item itself is changed through the held handle, and a tree is walked from the held folder as for `chmod`. A symlink inside the tree has its own owner and group changed and is never followed. Replies `done` with `changed`, the number of items given the new ids, and `skipped` and `skippedPaths` as for `chmod`, or `EPERM` when the caller may not make the change. An error part way through a tree also carries `changed` and `failed`.
 
-With `privileged: true` and the `pin` that `stat` gave for the item, the change is made through `/usr/bin/pkexec /usr/bin/chown -c --from=<uid>:<gid> <uid>[:<gid>] -- /proc/self/fd/0` instead, for a file, link or folder alike, so polkit asks for authentication the way mounting a drive does. Both programs are checked as root-owned non-symlinks in `/usr/bin`, `/bin` or `/usr/local/bin` first, and the numeric ids are resolved by the helper, so an unknown name fails with `EINVAL` before anything is asked.
+With `privileged: true` and the `pin` that `stat` gave for the item, the change is made through `/usr/bin/pkexec /usr/bin/chown -c --from=<uid>:<gid> <uid>[:<gid>] -- /proc/self/fd/0` instead, for a file or folder alike, so polkit asks for authentication the way mounting a drive does. A held symlink of any kind is refused with `EINVAL` before any prompt. Both programs are checked as root-owned non-symlinks in `/usr/bin`, `/bin` or `/usr/local/bin` first, and the numeric ids are resolved by the helper, so an unknown name fails with `EINVAL` before anything is asked.
 
-The change is made on the held item, and its handle is the standard input of the elevated command. Before any prompt the path is looked up again through its parent folder handle, and the request is refused with `ESTALE` unless it still leads to the held item with the owner and group that were shown. The handle keeps the item alive, so a replacement cannot reuse its inode number. Without `pin` the request is refused with `EINVAL`, and with a token that is no longer held with `ESTALE`. `chown` acts on the handle and is never given the path, so swapping a folder in the path while the prompt is open cannot redirect the change. For a file or folder `chown` opens the handle, checks `--from` and makes the change through that one open item, so the check and the change cannot land on different items. The `--from` pair is the owner and group that were shown, so a change made while the prompt is open is left alone, and the helper reports it with `ESTALE` instead of success. `recursive` is refused with `EINVAL` before any prompt: `chown -R` checks each entry and then changes it by name, so an entry swapped in between would be changed unchecked. The route is refused with `EPERM`, before any prompt, when a folder in the path belongs to someone other than root or you, or is writable by group or others without the sticky bit, since that user could swap the item while the prompt is open. A missing path gives `ENOENT` here as elsewhere.
+The change is made on the held item, and its handle is the standard input of the elevated command. Before any prompt the path is looked up again through its parent folder handle, and the request is refused with `ESTALE` unless it still leads to the held item with the owner and group that were shown. The handle keeps the item alive, so a replacement cannot reuse its inode number. Without `pin` the request is refused with `EINVAL`, and with a token that is no longer held with `ESTALE`. `chown` acts on the handle and is never given the path, so swapping a folder in the path while the prompt is open cannot redirect the change. For a file or folder `chown` opens the handle, checks `--from` and makes the change through that one open item, so the check and the change cannot land on different items. The `--from` pair is the owner and group that were shown, so a change made while the prompt is open is left alone, and the helper reports it with `ESTALE` instead of success. `recursive` is refused with `EINVAL` before any prompt: `chown -R` checks each entry and then changes it by name, so an entry swapped in between would be changed unchecked. The route is refused with `EPERM`, before any prompt, when a folder in the path belongs to someone other than root or you, or is writable by group or others without the sticky bit, since that user could swap the item while the prompt is open. `guard` reports that folder ahead of time. A missing path gives `ENOENT` here as elsewhere.
 
 Two minutes are allowed for the prompt. When they run out the helper stops the prompt's process group and reports `ETIMEDOUT`. If the kernel refuses that because the authentication went through and `chown` is already running as root, the helper waits for it and reports its real result instead. When the helper's standard input closes it does the same for every open prompt, starts no new one, and waits for each before exiting, so a stopped prompt is reported as `ECANCELED` and a change already running as root with its real result. If the helper is killed outright, `pkexec` is stopped by the kernel: it sets its own parent-death signal to `SIGTERM` before it asks polkit, and that setting is cleared only when it switches to root after the authentication, so a `chown` already running as root finishes. Errors: `EAUTH` when the authentication fails or is cancelled, `ETIMEDOUT` when the prompt goes unanswered, `ECANCELED` when Omafile closes during the prompt, `ESTALE` as above, `EUNSUPPORTED` when `pkexec` or `chown` is missing, and `EPERM` with the tool's message for anything else.
 
@@ -187,7 +223,15 @@ The request goes to polkit's `org.freedesktop.policykit.exec` action, whose poli
 
 When a change touches both the bits and the ownership the panel writes the bits first, since handing an item to another account can take this account's right to change the bits with it. If the ownership change is then refused or cancelled, the panel puts the bits back on a single item and says so. For a folder changed with everything inside it, the bits stay written and the message says that instead. A change that needs authentication covers the item alone, so the panel hides Apply to enclosed items while one is pending and says so.
 
-The op acts on the link itself when it is asked to. The panel does not offer an owner or group change for a link: the kernel checks the target's ids for access, so the row points at the target instead.
+| Panel | Behaviour |
+|---|---|
+| Confirming | The item, its token, the bits, owner, group, recursion and route are taken when Apply or Yes is pressed, and only those are sent |
+| While a change runs | Every control on the Security tab is disabled, the dialog cannot be closed, replaced or switched to another item, and the token stays held |
+| After a change | The panel stays busy until `stat` has described the item again with a new token, or that request fails. The old token is released when the new one arrives |
+| A tree stopped part way | The message names the item and says how many items were already changed |
+| Folders skipped | The message gives their number and the first one |
+| Links | A symlink of any kind, found from the mode bits, gets no permission, owner or group change, and Inherit from refuses one as its source |
+| Late replies | Details, `guard` replies and Inherit from reads for an item no longer shown, or older than the newest request, are dropped, and a token they hold is released |
 
 ### du
 

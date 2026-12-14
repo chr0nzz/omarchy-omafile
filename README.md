@@ -224,7 +224,16 @@ Videos, PDFs, office documents and other files get a thumbnail from the thumbnai
 
 ### Properties
 
-`Ctrl+I` opens a dialog with two tabs. General shows the type, the application that opens the file, location, size and size on disk, and the modified, accessed and changed times. **Opens with** changes the default application for that file type, the same one double click uses. Security shows the owner and group, and a read, write and execute grid for owner, group and others. The grid is editable when you own the file, and folders can apply a change to everything inside. The group can be set to any group you belong to. Any other owner or group asks for authentication through polkit and changes the item itself, not what is inside a folder. Every change goes to the item Properties opened, and is refused if the file was replaced since.
+`Ctrl+I` opens a dialog with two tabs. General shows the type, the application that opens the file, location, size and size on disk, and the modified, accessed and changed times. **Opens with** changes the default application for that file type, the same one double click uses. Security shows the owner and group, and a read, write and execute grid for owner, group and others. The grid is editable when you own the file, and folders can apply a change to everything inside. The group can be set to any group you belong to. Any other owner or group asks for authentication through polkit and changes the item itself, not what is inside a folder. Every change goes to the item Properties opened, and is refused if the file was replaced or its permissions changed since. The dialog stays on that item until the change is done.
+
+| Case | What happens |
+|---|---|
+| A link | Shows its own details. Nothing can be changed; open its target instead |
+| Inherit from a link | Refused; enter the path it points to |
+| Apply to enclosed items | Permission changes skip links. Owner and group changes change a link itself, never what it points to. Setuid is never added inside, and setgid and sticky are added to folders only |
+| A folder inside that cannot be opened | What is in it is left as it was, and the folder is named after the change |
+| A change that stops part way | Says where it stopped and how many items were already changed |
+| A folder in the path others can change | Named in red, and changes that need authentication are not offered |
 
 ### The sidebar
 
@@ -299,7 +308,7 @@ An app can open the chooser while you are typing somewhere else, so it ignores k
 
 It works through the desktop portal, the same route every app uses to ask for a file. Omafile registers a small D-Bus service in your home directory and tells the portal to send file chooser requests to it. Other portals, such as screen sharing, are left alone.
 
-The portal only reads its list of backends from `/usr/share/xdg-desktop-portal/portals`, so enabling asks for your password once to install one file there, `omafile.portal`. Nothing else outside your home directory changes.
+The portal only reads its list of backends from `/usr/share/xdg-desktop-portal/portals`, so enabling asks for your password once to install one file there, `omafile.portal`. Nothing else outside your home directory changes. If you cancel the password prompt, nothing is turned on.
 
 Turning it off sends file chooser requests back to the GTK portal. The file in `/usr/share` stays behind. It does nothing on its own, and you can remove it with `sudo rm /usr/share/xdg-desktop-portal/portals/omafile.portal`.
 
