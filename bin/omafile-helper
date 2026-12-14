@@ -1118,7 +1118,7 @@ class CopyJob:
         return False
 
     def copy_at(self, src_fd, src_name, dst_fd, dst_name, src_path, dst_path, same_action="rename", moving=False,
-                top=False):
+                top=False, placed=None):
         self.check_cancel()
         try:
             lst = os.lstat(src_name, dir_fd=src_fd)
@@ -1127,8 +1127,9 @@ class CopyJob:
             return False
         if moving and self.on_other_drive(src_fd, lst, src_path):
             return False
-        target, replace, merged = self.place_target(lst, src_fd, dst_fd, dst_name, src_path, dst_path, same_action,
-                                                    True, top)
+        if placed is None:
+            placed = self.place_target(lst, src_fd, dst_fd, dst_name, src_path, dst_path, same_action, True, top)
+        target, replace, merged = placed
         if target is None:
             return False
         src_str = to_str(src_path)
@@ -1275,7 +1276,8 @@ class CopyJob:
         if target is None:
             return False
         if merged:
-            return self.copy_at(src_fd, src_name, dst_fd, target, src_path, dst_path, "skip", moving=True, top=top)
+            return self.copy_at(src_fd, src_name, dst_fd, target, src_path, dst_path, "skip", moving=True, top=top,
+                                placed=(target, replace, merged))
         self.emit_progress(to_str(src_path))
         try:
             if replace:
@@ -1287,7 +1289,8 @@ class CopyJob:
                 self.fail(src_path, e)
                 return False
             return self.copy_at(src_fd, src_name, dst_fd, target, src_path,
-                                os.path.join(os.path.dirname(dst_path), target), "skip", moving=True, top=top)
+                                os.path.join(os.path.dirname(dst_path), target), "skip", moving=True, top=top,
+                                placed=(target, replace, merged))
         self.bytes_done += 0 if stat.S_ISDIR(lst.st_mode) else lst.st_size
         self.files_done += 1
         self.copied += 1
@@ -1540,7 +1543,8 @@ def move_across(src_fd, src_name, dst_fd, dst_name):
     job = CopyJob(None, threading.Event(), "skip", progress=False)
     src_path = os.path.join(real_dir(src_fd), src_name)
     dst_path = os.path.join(real_dir(dst_fd), dst_name)
-    if job.copy_at(src_fd, src_name, dst_fd, dst_name, src_path, dst_path, "skip", moving=True):
+    if job.copy_at(src_fd, src_name, dst_fd, dst_name, src_path, dst_path, "skip", moving=True,
+                   placed=(dst_name, False, False)):
         return
     problem = job.problem() or "it could not be moved to the other drive"
     if lstat_at(dst_fd, dst_name) is None:

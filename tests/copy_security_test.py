@@ -447,6 +447,30 @@ class CrossDriveMoveTests(CopyFixture):
         self.assertEqual(self.read(self.path("shared", "log.txt")), "line 1\nline 2\n")
         self.assertEqual(len(done["kept"]), 1)
 
+    def test_replacing_a_file_on_another_drive_asks_once(self):
+        self.write(self.path("shared", "report.txt"), "new report")
+        self.write(self.path("dest", "report.txt"), "old report")
+        asked = []
+
+        def answer(*args, **kwargs):
+            asked.append(args[3])
+            return "overwrite"
+
+        real_rename = os.rename
+
+        def cross_drive(src, dst, *args, **kwargs):
+            if os.fsencode(src).startswith(b".omafile-part-"):
+                return real_rename(src, dst, *args, **kwargs)
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+
+        self.helper.resolve_conflict = answer
+        with mock.patch.object(os, "rename", cross_drive):
+            done = self.run_op([self.path("shared", "report.txt")], self.path("dest"), is_move=True)
+        self.assertEqual(asked, [self.path("dest", "report.txt")], "one answer covers the copy too")
+        self.assertEqual(done["errors"], [])
+        self.assertEqual(self.read(self.path("dest", "report.txt")), "new report")
+        self.assertFalse(os.path.exists(self.path("shared", "report.txt")))
+
     def test_trash_across_drives_keeps_what_appeared_during_the_copy(self):
         os.makedirs(self.path("shared", "Tax"))
         self.write(self.path("shared", "Tax", "2025.pdf"), "old")
