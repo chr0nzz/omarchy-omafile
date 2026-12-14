@@ -2,6 +2,7 @@ import atexit
 import os
 import secrets
 import shutil
+import stat
 import tempfile
 import threading
 from dataclasses import dataclass
@@ -45,6 +46,7 @@ def release(node):
 
 @atexit.register
 def close_all():
+    z.stop_all()
     with _lock:
         nodes = list(_layers.values())
         _layers.clear()
@@ -52,12 +54,32 @@ def close_all():
         release(node)
 
 
-def stage_file(source, target):
+def private_folder():
+    base = Path(os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid())
+    try:
+        info = base.stat()
+        if (not base.is_absolute() or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_mode & 0o077):
+            raise OSError("not private")
+        folder = base / "omafile-archives"
+        try:
+            folder.mkdir(mode=0o700)
+        except FileExistsError:
+            pass
+        info = folder.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise OSError("not private")
+    except OSError as err:
+        raise z.ArchiveError("Open inside needs a private runtime folder (XDG_RUNTIME_DIR)") from err
+    return folder
+
+
+def stage_file(source, target, event):
     target.parent.mkdir(parents=True, exist_ok=True)
     try:
         os.link(source, target)
     except OSError:
-        shutil.copy2(source, target)
+        z.copy_file(source, target, event)
 
 
 def open_inside(exe, req, event, warn, root, parent):
@@ -68,7 +90,7 @@ def open_inside(exe, req, event, warn, root, parent):
     member = z.member(req["member"])
     if member not in rows or rows[member]["folder"] or rows[member].get("special"):
         raise z.ArchiveError("Select a regular archive member to open inside")
-    storage = z.claim_scratch(root.parent, ".omafile-inside-")
+    storage = z.claim_scratch(private_folder(), ".omafile-inside-")
     try:
         files = Path(storage.name) / "files"
         z.unpack(exe, source, rows, [member], files, event, z.thread_switch(req.get("threads")), password, warn)
@@ -102,9 +124,9 @@ def replace_layer(exe, layer, updated, work, event, threads):
     inputs = work / "input"
     inputs.mkdir()
     source = inputs / layer.member
-    stage_file(updated, source)
+    stage_file(updated, source, event)
     if layer.kind not in z.STREAM_TYPES:
-        shutil.copy2(parent, packed)
+        z.copy_file(parent, packed, event)
         _, rows, *_ = z.listing(exe, packed, event, large=True)
         z.remove_members(exe, packed, [layer.member], event, rows)
     z.run(exe, ["a", "-w" + str(work), "-sae", "-t" + layer.kind, threads, "-spd", "-ssc", "-bb0", "--", str(packed), layer.member],
@@ -122,7 +144,7 @@ def move_out(exe, req, event, conflict, deliver, warn, node, progress=None):
     with z.scratch_dir(node.root.parent, ".omafile-repack-") as scratch:
         work = Path(scratch)
         local = work / "current" / node.file.name
-        stage_file(node.file, local)
+        stage_file(node.file, local, event)
         version = z.stamp(local)
         result = z.process_at(exe, dict(req, path=str(local)), event, conflict, deliver, warn, node.root, progress=progress)
         if result.get("errors") or result.get("sourceRetained") or z.stamp(local) == version:

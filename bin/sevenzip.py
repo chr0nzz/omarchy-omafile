@@ -1,7 +1,11 @@
+import atexit
 import bisect
+import ctypes
 import os
 import re
+import select
 import shutil
+import signal
 import stat
 import subprocess
 import tempfile
@@ -59,6 +63,14 @@ def checked_handle(name, parent_fd, expected, flags, follow=False):
         yield fd
     finally:
         os.close(fd)
+
+
+def copy_file(source, target, event):
+    with open(source, "rb") as src, open(target, "xb") as out:
+        while block := src.read(1 << 20):
+            checked(event)
+            out.write(block)
+    shutil.copystat(source, target)
 
 
 def copy_snapshot(name, parent_fd, expected, target, event, follow=False):
@@ -127,15 +139,76 @@ def scratch_dir(parent, prefix):
         release_scratch(made)
 
 
+try:
+    _PRCTL = ctypes.CDLL(None, use_errno=True).prctl
+    _PRCTL.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
+    _PRCTL.restype = ctypes.c_int
+except (OSError, AttributeError, TypeError):
+    _PRCTL = None
+PR_SET_PDEATHSIG = 1
+_children = set()
+_children_lock = threading.Lock()
+
+
+def _orphan_guard(parent):
+    def arm():
+        if _PRCTL(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0) != 0 or os.getppid() != parent:
+            os._exit(127)
+    return arm
+
+
+def stop(proc):
+    if proc.returncode is None:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            try:
+                os.kill(proc.pid, signal.SIGKILL)
+            except OSError:
+                pass
+
+
+@atexit.register
+def stop_all():
+    with _children_lock:
+        for proc in _children:
+            stop(proc)
+
+
+def settle(proc, event):
+    try:
+        handle = os.pidfd_open(proc.pid)
+    except (AttributeError, OSError):
+        while proc.poll() is None:
+            try:
+                proc.wait(.15)
+            except subprocess.TimeoutExpired:
+                checked(event)
+        return
+    try:
+        while not select.select([handle], [], [], .15)[0]:
+            checked(event)
+    finally:
+        os.close(handle)
+
+
+def environment():
+    return {k: v for k, v in dict(PATH=os.defpath, LC_ALL="C.UTF-8", SYSTEMROOT=os.environ.get("SYSTEMROOT"),
+                                  TZ=os.environ.get("TZ")).items() if v}
+
+
 def run(exe, args, event, cwd=None, consume=None, limit=32 << 20, header_only=False, password="", recover=None, diagnostic=None, stdin=None, stdout=None, progress=None):
     checked(event)
     secret = password.encode("utf-8")
     if len(secret) > 1024 or any(c in secret for c in (0, 10, 13)):
         raise ArchiveError("Invalid archive password")
+    guard = _orphan_guard(os.getpid()) if _PRCTL is not None and os.name == "posix" else None
     with subprocess.Popen([exe, *args], cwd=cwd, stdin=stdin if stdin is not None else subprocess.PIPE if secret else subprocess.DEVNULL,
                           stdout=stdout if stdout is not None else subprocess.DEVNULL if args[0] == "x" else subprocess.PIPE,
-                          stderr=subprocess.PIPE, env={k: v for k,v in dict(PATH=os.defpath, LC_ALL="C.UTF-8",
-                          SYSTEMROOT=os.environ.get("SYSTEMROOT"), TZ=os.environ.get("TZ")).items() if v}) as proc:
+                          stderr=subprocess.PIPE, env=environment(), start_new_session=os.name == "posix",
+                          preexec_fn=guard) as proc:
+        with _children_lock:
+            _children.add(proc)
         out, err, overflow, identified = bytearray(), bytearray(), threading.Event(), threading.Event()
         failures = []
         reported = [None]
@@ -169,7 +242,7 @@ def run(exe, args, event, cwd=None, consume=None, limit=32 << 20, header_only=Fa
                             continue
                         if count > cap:
                             overflow.set()
-                            proc.kill()
+                            stop(proc)
                             return
                         buf.extend(chunk)
                         if progress is not None:
@@ -179,34 +252,33 @@ def run(exe, args, event, cwd=None, consume=None, limit=32 << 20, header_only=Fa
                                 pass
                         if stdout and header_only and (re.search(rb"\r?\n----------\r?\n", buf) or any(p.encode() in buf for p in PASSWORD_PROMPTS)):
                             identified.set()
-                            proc.kill()
+                            stop(proc)
                             return
             except Exception as e:
                 failures.append(e)
-                proc.kill()
+                stop(proc)
 
         threads = [threading.Thread(target=drain, args=(proc.stderr, err, 65536))]
         if proc.stdout is not None:
             threads.append(threading.Thread(target=drain, args=(proc.stdout, out, limit, True)))
-        for thread in threads:
-            thread.start()
         try:
+            for thread in threads:
+                thread.start()
             if secret:
                 try:
                     proc.stdin.write((secret + b"\n") * 2)
                     proc.stdin.close()
                 except BrokenPipeError:
                     pass
-            while proc.poll() is None:
-                try:
-                    proc.wait(.15)
-                except subprocess.TimeoutExpired:
-                    checked(event)
+            settle(proc, event)
         finally:
-            if proc.poll() is None:
-                proc.kill()
+            with _children_lock:
+                stop(proc)
+                _children.discard(proc)
+            proc.wait()
             for thread in threads:
-                thread.join()
+                if thread.ident is not None:
+                    thread.join()
         if overflow.is_set():
             raise ArchiveError("7-Zip output exceeds the listing limit")
         if identified.is_set():

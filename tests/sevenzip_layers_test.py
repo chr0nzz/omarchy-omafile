@@ -30,6 +30,12 @@ class ArchiveLayers(unittest.TestCase):
         self.exe = os.environ.get("SEVENZIP") or shutil.which("7z")
         self.notices = []
         self.answer = True
+        runtime = tempfile.TemporaryDirectory()
+        self.addCleanup(runtime.cleanup)
+        self.runtime = Path(runtime.name)
+        environ = patch.dict(os.environ, {"XDG_RUNTIME_DIR": runtime.name})
+        environ.start()
+        self.addCleanup(environ.stop)
 
     def request(self, action, **fields):
         def deliver(paths, dest):
@@ -161,7 +167,10 @@ class ArchiveLayers(unittest.TestCase):
             result = self.request("list", nested=inside, folder="tree")
             self.assertIn("tree/one", [row["path"] for row in result["rows"]])
             self.assertEqual(self.archive.read_bytes(), before)
-            self.assertTrue(any(self.base.glob(".omafile-inside-*")))
+            self.assertFalse(any(self.base.glob(".omafile-*")))
+            private = self.runtime / "omafile-archives"
+            self.assertEqual(0o700, private.stat().st_mode & 0o777)
+            self.assertEqual(1, len(list(private.glob(".omafile-inside-*"))))
             self.assertTrue(self.request("move", nested=inside, members=["tree/one"], folder="tree")["rewritten"])
             self.assertEqual((self.dest / "one").read_bytes(), b"one")
             with tarfile.open(self.archive, "r:gz") as tar:
@@ -170,6 +179,15 @@ class ArchiveLayers(unittest.TestCase):
         finally:
             self.request("closeInside", nested=inside)
         self.assertFalse(list(self.base.glob(".omafile-*")))
+        self.assertFalse(list(private.iterdir()))
+
+    def test_open_inside_refuses_a_shared_runtime_folder(self):
+        self.bundle()
+        self.runtime.chmod(0o755)
+        with self.assertRaisesRegex(z.ArchiveError, "private runtime folder"):
+            self.request("openInside", member="bundle.tar")
+        self.assertFalse(any(self.base.glob(".omafile-*")))
+        self.assertFalse((self.runtime / "omafile-archives").exists())
 
     def test_zip_of_7z_browser_copy_and_move(self):
         item = self.base / "song"
