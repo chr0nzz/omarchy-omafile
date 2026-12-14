@@ -3058,6 +3058,51 @@ class TextFileTests(HelperTestCase):
             self.assertEqual(f.read(), "x")
 
 
+FULL_DISK_SAVE = r'''
+import importlib.machinery, importlib.util, json, os, subprocess, sys
+folder = sys.argv[2]
+subprocess.run(["mount", "-t", "tmpfs", "-o", "size=256k", "tmpfs", folder], check=True)
+spec = importlib.util.spec_from_loader("omafile_helper_full", importlib.machinery.SourceFileLoader("omafile_helper_full", sys.argv[1]))
+helper = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helper)
+out = []
+helper.emit = out.append
+note = os.path.join(folder, "linked.conf")
+with open(note, "w") as f:
+    f.write("ORIGINAL " * 1500)
+os.link(note, os.path.join(folder, "other-name.conf"))
+try:
+    with open(os.path.join(folder, "filler"), "wb") as f:
+        while True:
+            f.write(b"x" * 4096)
+            f.flush()
+except OSError:
+    pass
+st = os.stat(note)
+expect = {"ino": str(st.st_ino), "dev": str(st.st_dev), "mtimeNs": str(st.st_mtime_ns), "size": st.st_size}
+helper.op_writetext({"id": 1, "path": note, "text": "EDITED " * 6000, "expect": expect})
+with open(note) as f:
+    kept = f.read()
+print(json.dumps({"reply": out[-1], "intact": kept == "ORIGINAL " * 1500}))
+'''
+
+
+class FullDiskSaveTests(unittest.TestCase):
+    def test_an_in_place_save_on_a_full_disk_keeps_the_original(self):
+        if shutil.which("unshare") is None or shutil.which("mount") is None:
+            self.skipTest("needs unshare and mount to make a small drive")
+        if subprocess.run(["unshare", "-Urm", "true"], capture_output=True).returncode != 0:
+            self.skipTest("user namespaces are not available here")
+        with tempfile.TemporaryDirectory() as folder:
+            proc = subprocess.run(["unshare", "-Urm", sys.executable, "-I", "-c", FULL_DISK_SAVE, HELPER_PATH, folder],
+                                  capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        got = json.loads(proc.stdout.strip().splitlines()[-1])
+        self.assertEqual(got["reply"]["t"], "error")
+        self.assertEqual(got["reply"]["code"], "ENOSPC")
+        self.assertTrue(got["intact"], "a full disk never leaves half a file")
+
+
 class EditorSafetyTests(HelperTestCase):
     def test_a_file_with_stray_carriage_returns_is_not_opened(self):
         path = self.path("odd.txt")
