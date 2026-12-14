@@ -1882,7 +1882,6 @@ Item {
       runZoom(key.substring(5))
       return
     }
-    if (key === "linkoder") { linkoder.launch(linkoder.cursor, shiftHeld); return }
     if (key.indexOf("place:") === 0) {
       var row = menuEntry
       menuOpen = false

@@ -83,6 +83,7 @@ QtObject {
     recentHistoryChanged()
     onDone({ removed: removed })
   }
+  function request(data, handlers) { record("request", [data]); return 0 }
   property var watchCallback: null
   function watchDirectory(path, onChanged) { watchCallback = onChanged; return 3 }
   function unwatch() {}

@@ -2365,6 +2365,42 @@ ShellRoot {
         browser.closeMenu()
       }
 
+      function openLinkoderMenu() {
+        pane().setCursor(0, false, false)
+        browser.openMenuAtCursor()
+        var menu = findChild(browser, "contextMenu")
+        tryVerify(function () { return menu.visible })
+        waitForRendering(menu)
+        return textsIn(menu, [])
+      }
+
+      function test_9kg_linkoderRowLaunchesOnlyItsLabels() {
+        waitRows()
+        mock.updateSetting("lnkrEnabled", true)
+        for (var i = 0; i < 2; i++) {
+          var bars = openLinkoderMenu().filter(function (t) { return t.text.trim() === "|" })
+          compare(bars.length, 2)
+          mock.calls = []
+          mouseClick(bars[i])
+          verify(!mock.called("request"), "a separator launches nothing")
+          browser.closeMenu()
+        }
+        var safe = openLinkoderMenu().filter(function (t) { return t.text === "safe" })[0]
+        mouseClick(safe)
+        compare(mock.called("request").args[0].mode, "safe")
+        mock.calls = []
+        openLinkoderMenu()
+        for (var row = 0; row < browser.menuActions.length; row++)
+          if (browser.menuActions[row].key === "linkoder") browser.menuCursor = row
+        keyClick(Qt.Key_Return)
+        verify(!mock.called("request"), "the first Enter only highlights a mode")
+        keyClick(Qt.Key_Right)
+        keyClick(Qt.Key_Return)
+        compare(mock.called("request").args[0].mode, "make")
+        browser.closeMenu()
+        mock.updateSetting("lnkrEnabled", false)
+      }
+
       function test_9kf_shortcutsShowInFull() {
         var sections = browser.shortcutRows().filter(function (r) { return r.section }).map(function (r) { return r.section })
         verify(sections.indexOf("Preview") >= 0)
