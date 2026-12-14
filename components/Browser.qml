@@ -1821,7 +1821,7 @@ Item {
     service.mountDrive(device, function (m) {
       if (m.path) root.activePane().navigate(String(m.path))
     }, function (m) {
-      root.driveNotice("Could not mount " + device, m)
+      root.driveNotice(m && m.code === "ETIMEDOUT" ? device : "Could not mount " + device, m)
     })
   }
   function askUnlock(row) {
@@ -1871,6 +1871,7 @@ Item {
     if (p && (p.path === mount || p.path.indexOf(mount + "/") === 0)) p.navigate(home)
     var failed = function (m) {
       if (m && m.code === "ELOCK") root.driveNotice("Unmounted " + mount + ", but could not lock it", m)
+      else if (m && m.code === "ETIMEDOUT") root.driveNotice(mount, m)
       else root.driveNotice((powerOff === true ? "Could not eject " : "Could not unmount ") + mount, m)
     }
     if (powerOff === true) service.ejectDrive(row.device, null, failed)

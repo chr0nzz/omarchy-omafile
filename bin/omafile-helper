@@ -4534,8 +4534,77 @@ def valid_block_device(value):
     return isinstance(value, str) and value.startswith("/dev/") and ".." not in value
 
 
-def udisks_mount(device):
-    proc = run_trusted("udisksctl", ["mount", "-b", device], timeout=90)
+UDISKS_SETTLE = 30.0
+
+
+def udisks_late(stage):
+    return "udisks is still %s it and may finish later, so check the drive again" % stage
+
+
+def block_devices():
+    tree = run_tool(["lsblk", "-J", "-o", "NAME,PATH,FSTYPE,MOUNTPOINT"])
+    if not tree:
+        return None
+    return flatten_lsblk(tree.get("blockdevices"))
+
+
+def find_block(devices, device):
+    target = os.path.realpath(device)
+    for dev in devices:
+        path = str(dev.get("path") or "")
+        if path and (path == device or os.path.realpath(path) == target):
+            return dev
+    return None
+
+
+def block_state(device, check):
+    devices = block_devices()
+    if devices is None:
+        return None
+    return check(find_block(devices, device))
+
+
+def mounted_at(dev):
+    return str(dev.get("mountpoint") or "") if dev else ""
+
+
+def unmounted(dev):
+    return dev is None or not dev.get("mountpoint")
+
+
+def locked(dev):
+    return dev is None or not dev.get("children")
+
+
+def unlocked_as(dev):
+    for child in (dev or {}).get("children") or []:
+        if valid_block_device(child.get("path")):
+            return str(child.get("path"))
+    return ""
+
+
+def gone(dev):
+    return dev is None
+
+
+def settle(device, check, cancel_event):
+    deadline = time.monotonic() + UDISKS_SETTLE
+    while True:
+        result = block_state(device, check)
+        if result:
+            return result
+        if time.monotonic() >= deadline or cancel_event.wait(1.0):
+            return None
+
+
+def udisks_mount(device, cancel_event):
+    try:
+        proc = run_trusted("udisksctl", ["mount", "-b", device], timeout=90)
+    except subprocess.TimeoutExpired:
+        path = settle(device, mounted_at, cancel_event)
+        if not path:
+            raise
+        return path, ""
     out = (proc.stdout or "").strip()
     if proc.returncode != 0:
         return None, (proc.stderr or out or "could not mount").strip()
@@ -4549,12 +4618,12 @@ def op_mountdev(req, cancel_event):
         send_error(req_id, "EINVAL", "block device required")
         return
     try:
-        path, message = udisks_mount(device)
+        path, message = udisks_mount(device, cancel_event)
     except FileNotFoundError:
         send_error(req_id, "EUNSUPPORTED", "udisksctl is not installed")
         return
     except subprocess.TimeoutExpired:
-        send_error(req_id, "ETIMEDOUT", "mount timed out")
+        send_error(req_id, "ETIMEDOUT", udisks_late("mounting"))
         return
     if path is None:
         send_error(req_id, "EMOUNT", message)
@@ -4572,10 +4641,16 @@ def op_unlockdev(req, cancel_event):
     if not isinstance(passphrase, str) or not passphrase:
         send_error(req_id, "EINVAL", "passphrase required")
         return
+    stage = "unlocking"
     try:
-        proc = run_trusted("udisksctl", ["unlock", "-b", device, "--key-file", "/dev/stdin"],
-                           stdin_text=passphrase, timeout=120)
-        cleartext = unlocked_device((proc.stdout or "") + "\n" + (proc.stderr or ""), device)
+        try:
+            proc = run_trusted("udisksctl", ["unlock", "-b", device, "--key-file", "/dev/stdin"],
+                               stdin_text=passphrase, timeout=120)
+            cleartext = unlocked_device((proc.stdout or "") + "\n" + (proc.stderr or ""), device)
+        except subprocess.TimeoutExpired:
+            cleartext = settle(device, unlocked_as, cancel_event)
+            if not cleartext:
+                raise
         if not valid_block_device(cleartext):
             message = udisks_message(proc.stderr or proc.stdout, "could not unlock")
             if any(hint in message.lower() for hint in WRONG_PASSPHRASE):
@@ -4583,15 +4658,25 @@ def op_unlockdev(req, cancel_event):
             else:
                 send_error(req_id, "EUNLOCK", message)
             return
-        path, message = udisks_mount(cleartext)
+        stage = "mounting"
+        path, message = udisks_mount(cleartext, cancel_event)
     except FileNotFoundError:
         send_error(req_id, "EUNSUPPORTED", "udisksctl is not installed")
         return
     except subprocess.TimeoutExpired:
-        send_error(req_id, "ETIMEDOUT", "unlock timed out")
+        send_error(req_id, "ETIMEDOUT", udisks_late(stage))
         return
     emit({"id": req_id, "t": "done", "device": cleartext, "path": path or "",
           "message": udisks_message(message, "") if path is None else ""})
+
+
+def udisks_step(args, device, check, cancel_event):
+    try:
+        return run_trusted("udisksctl", args, timeout=60)
+    except subprocess.TimeoutExpired:
+        if settle(device, check, cancel_event):
+            return subprocess.CompletedProcess(args, 0, "", "")
+        raise
 
 
 def op_unmountdev(req, cancel_event):
@@ -4601,8 +4686,10 @@ def op_unmountdev(req, cancel_event):
     if not valid_block_device(device):
         send_error(req_id, "EINVAL", "block device required")
         return
+    stage = "unmounting"
+    container = ""
     try:
-        proc = run_trusted("udisksctl", ["unmount", "-b", device], timeout=60)
+        proc = udisks_step(["unmount", "-b", device], device, unmounted, cancel_event)
         if proc.returncode != 0:
             send_error(req_id, "EMOUNT", (proc.stderr or proc.stdout or "could not unmount").strip())
             return
@@ -4612,12 +4699,15 @@ def op_unmountdev(req, cancel_event):
             return
         container = crypto_container(tree.get("blockdevices") if tree else None, device)
         if container:
-            proc = run_trusted("udisksctl", ["lock", "-b", container], timeout=60)
+            stage = "locking"
+            proc = udisks_step(["lock", "-b", container], container, locked, cancel_event)
             if proc.returncode != 0:
                 send_error(req_id, "ELOCK", udisks_message(proc.stderr or proc.stdout, "could not lock"))
                 return
         if power_off:
-            proc = run_trusted("udisksctl", ["power-off", "-b", container or device], timeout=60)
+            stage = "powering off"
+            target = container or device
+            proc = udisks_step(["power-off", "-b", target], target, gone, cancel_event)
             if proc.returncode != 0:
                 send_error(req_id, "EMOUNT", udisks_message(proc.stderr or proc.stdout, "could not power off"))
                 return
@@ -4625,7 +4715,8 @@ def op_unmountdev(req, cancel_event):
         send_error(req_id, "EUNSUPPORTED", "udisksctl is not installed")
         return
     except subprocess.TimeoutExpired:
-        send_error(req_id, "ETIMEDOUT", "unmount timed out")
+        late = udisks_late(stage)
+        send_error(req_id, "ETIMEDOUT", late if stage == "unmounting" else "it was unmounted, but " + late)
         return
     emit({"id": req_id, "t": "done", "locked": bool(container)})
 

@@ -3279,6 +3279,71 @@ class MountableDeviceTests(unittest.TestCase):
         self.assertEqual(helper.udisks_message("plain failure", "fallback"), "plain failure")
         self.assertEqual(helper.udisks_message("", "fallback"), "fallback")
 
+class SlowUdisksTests(unittest.TestCase):
+    def setUp(self):
+        self.helper = load_helper_module()
+        self.helper.UDISKS_SETTLE = 0.0
+        self.out = []
+        self.helper.emit = self.out.append
+        self.calls = []
+        self.state = {"mounted": True, "open": True, "present": True, "late": set(), "stuck": set()}
+        self.helper.run_trusted = self.udisksctl
+        self.helper.run_tool = self.lsblk
+
+    def udisksctl(self, name, args, **kwargs):
+        self.calls.append(args[0])
+        step = args[0]
+        if step in self.state["stuck"]:
+            raise subprocess.TimeoutExpired(["udisksctl"] + list(args), kwargs.get("timeout", 60))
+        effect = {"mount": ("mounted", True), "unmount": ("mounted", False), "unlock": ("open", True),
+                  "lock": ("open", False), "power-off": ("present", False)}[step]
+        self.state[effect[0]] = effect[1]
+        if step in self.state["late"]:
+            raise subprocess.TimeoutExpired(["udisksctl"] + list(args), kwargs.get("timeout", 60))
+        out = "Mounted /dev/dm-3 at /run/media/me/USB" if step == "mount" else ""
+        if step == "unlock":
+            out = "Unlocked /dev/sdb1 as /dev/dm-3."
+        return subprocess.CompletedProcess(args, 0, out, "")
+
+    def lsblk(self, argv):
+        if not self.state["present"]:
+            return {"blockdevices": []}
+        inner = {"name": "dm-3", "path": "/dev/dm-3", "fstype": "ext4",
+                 "mountpoint": "/run/media/me/USB" if self.state["mounted"] else None}
+        return {"blockdevices": [{"name": "sdb", "path": "/dev/sdb", "fstype": None, "children": [
+            {"name": "sdb1", "path": "/dev/sdb1", "fstype": "crypto_LUKS", "children": [inner] if self.state["open"] else []}]}]}
+
+    def test_an_eject_whose_unmount_finishes_late_still_locks_and_powers_off(self):
+        self.state["late"] = {"unmount"}
+        self.helper.op_unmountdev({"id": 1, "device": "/dev/dm-3", "powerOff": True}, threading.Event())
+        self.assertEqual(self.calls, ["unmount", "lock", "power-off"])
+        self.assertEqual(self.out[-1], {"id": 1, "t": "done", "locked": True})
+
+    def test_a_lock_and_power_off_that_finish_late_are_reported_done(self):
+        self.state["late"] = {"lock", "power-off"}
+        self.helper.op_unmountdev({"id": 1, "device": "/dev/dm-3", "powerOff": True}, threading.Event())
+        self.assertEqual(self.out[-1], {"id": 1, "t": "done", "locked": True})
+
+    def test_an_unmount_still_running_is_not_reported_as_a_failure(self):
+        self.state["stuck"] = {"unmount"}
+        self.helper.op_unmountdev({"id": 1, "device": "/dev/dm-3", "powerOff": True}, threading.Event())
+        self.assertEqual(self.calls, ["unmount"], "nothing is locked or powered off while it may still be mounted")
+        self.assertEqual(self.out[-1]["code"], "ETIMEDOUT")
+        self.assertIn("may finish later", self.out[-1]["message"])
+
+    def test_a_mount_that_finishes_late_opens_the_drive(self):
+        self.state.update(mounted=False, late={"mount"})
+        self.helper.op_mountdev({"id": 1, "device": "/dev/dm-3"}, threading.Event())
+        self.assertEqual(self.out[-1], {"id": 1, "t": "done", "path": "/run/media/me/USB"})
+
+    def test_an_unlock_that_finishes_late_still_mounts(self):
+        self.state.update(mounted=False, open=False, late={"unlock"})
+        self.helper.op_unlockdev({"id": 1, "device": "/dev/sdb1", "passphrase": "secret"}, threading.Event())
+        self.assertEqual(self.calls, ["unlock", "mount"])
+        self.assertEqual(self.out[-1]["device"], "/dev/dm-3")
+        self.assertEqual(self.out[-1]["path"], "/run/media/me/USB")
+
+
 class ClipboardFormatTests(unittest.TestCase):
     def load_helper(self):
         import importlib.util

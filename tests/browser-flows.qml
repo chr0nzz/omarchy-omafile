@@ -837,6 +837,9 @@ ShellRoot {
         mock.mountResult = { error: "Not authorized" }
         browser.runPlaceAction("mount", idle)
         compare(browser.statusText, "Could not mount /dev/sda2: Not authorized")
+        mock.mountResult = { code: "ETIMEDOUT", error: "udisks is still mounting it and may finish later, so check the drive again" }
+        browser.runPlaceAction("mount", idle)
+        compare(browser.statusText, "/dev/sda2: udisks is still mounting it and may finish later, so check the drive again")
         mock.mountResult = { path: "/tmp/docs" }
 
         pane().navigate("/run/media/me/Stick/photos")
@@ -945,6 +948,10 @@ ShellRoot {
         browser.runPlaceAction("unmount", inner)
         compare(mock.called("unmountDrive").args[0], "/dev/mapper/luks-1")
         compare(browser.statusText, "Unmounted /run/media/me/Inner, but could not lock it: busy")
+        pane().navigate("/run/media/me/Inner")
+        mock.unmountResult = { code: "ETIMEDOUT", message: "udisks is still unmounting it and may finish later, so check the drive again" }
+        browser.runPlaceAction("unmount", inner)
+        compare(browser.statusText, "/run/media/me/Inner: udisks is still unmounting it and may finish later, so check the drive again")
         mock.unmountResult = ({})
         verify(menuLabels(browser.placeMenuActions(inner)).indexOf("Eject") >= 0, "an encrypted stick can be ejected")
 

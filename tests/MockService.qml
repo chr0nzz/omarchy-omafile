@@ -226,7 +226,7 @@ QtObject {
   property var mountResult: ({ path: "/tmp/docs" })
   function mountDrive(device, onDone, onError) {
     record("mountDrive", [device])
-    if (mountResult.error) { if (onError) onError({ message: mountResult.error }) }
+    if (mountResult.error) { if (onError) onError({ code: mountResult.code, message: mountResult.error }) }
     else if (onDone) onDone(mountResult)
   }
   property var unmountResult: ({})
