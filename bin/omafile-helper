@@ -1798,16 +1798,85 @@ def still_leads_to(path_bytes, shown):
     return (current.st_dev, current.st_ino) == (shown.st_dev, shown.st_ino)
 
 
-def walk_held(item_fd, recursive, change_item, change_child):
-    change_item(item_fd)
-    if not recursive or not stat.S_ISDIR(os.fstat(item_fd).st_mode):
-        return
-    for _, dirnames, filenames, dirfd in os.fwalk(".", dir_fd=item_fd, follow_symlinks=False):
-        for child in dirnames + filenames:
-            change_child(dirfd, child)
-
-
 LINK_REFUSED = "a link is not changed here, open its target instead"
+SKIPPED_LISTED = 20
+
+
+class TreeRun:
+    def __init__(self, path):
+        self.top = to_bytes(path).rstrip(b"/") or b"/"
+        self.at = self.top
+        self.changed = 0
+        self.skipped = []
+
+    def reply(self, req_id, path):
+        send_done(req_id, path=path, changed=self.changed, skipped=len(self.skipped),
+                  skippedPaths=[to_str(p) for p in self.skipped[:SKIPPED_LISTED]])
+
+    def failed(self, req_id, path, e):
+        emit({"id": req_id, "t": "error", "code": errno_code(e), "message": e.strerror or str(e),
+              "path": path, "changed": self.changed, "failed": to_str(self.at)})
+
+
+def open_listing(fd):
+    listing_fd = os.open("/proc/self/fd/%d" % fd, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        return listing_fd, [os.fsencode(name) for name in os.listdir(listing_fd)]
+    except BaseException:
+        os.close(listing_fd)
+        raise
+
+
+def walk_held(item_fd, run, visit, leave=None):
+    top = os.fstat(item_fd)
+    seen = {(top.st_dev, top.st_ino)}
+    try:
+        listing_fd, names = open_listing(item_fd)
+    except PermissionError:
+        run.skipped.append(run.top)
+        return
+    stack = [(run.top, listing_fd, iter(names), None)]
+    try:
+        while stack:
+            folder, folder_fd, names, shown = stack[-1]
+            name = next(names, None)
+            if name is None:
+                stack.pop()
+                try:
+                    if leave is not None and shown is not None:
+                        run.at = folder
+                        leave(folder_fd, shown)
+                finally:
+                    os.close(folder_fd)
+                continue
+            run.at = os.path.join(folder, name)
+            try:
+                fd = os.open(name, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=folder_fd)
+            except FileNotFoundError:
+                continue
+            except PermissionError:
+                run.skipped.append(folder)
+                stack[-1] = (folder, folder_fd, iter(()), shown)
+                continue
+            try:
+                st = os.fstat(fd)
+                visit(folder_fd, name, fd, st)
+                if not stat.S_ISDIR(st.st_mode) or (st.st_dev, st.st_ino) in seen:
+                    continue
+                seen.add((st.st_dev, st.st_ino))
+                try:
+                    child_fd, child_names = open_listing(fd)
+                except PermissionError:
+                    run.skipped.append(run.at)
+                    if leave is not None:
+                        leave(fd, st)
+                    continue
+                stack.append((run.at, child_fd, iter(child_names), st))
+            finally:
+                os.close(fd)
+    finally:
+        for frame in stack:
+            os.close(frame[1])
 
 
 def op_chmod(req):
@@ -1826,43 +1895,64 @@ def op_chmod(req):
     mask = 0o7777
     add &= mask
     drop &= mask
-    changed = [0]
+    run = TreeRun(path)
 
-    def change(fd):
-        lst = os.fstat(fd)
-        if stat.S_ISLNK(lst.st_mode):
+    def write(fd, before, after):
+        if after != before:
+            os.chmod("/proc/self/fd/%d" % fd, after)
+
+    def visit(folder_fd, name, fd, st):
+        if stat.S_ISLNK(st.st_mode):
             return
-        current = stat.S_IMODE(lst.st_mode)
-        updated = (current | add) & ~drop & mask
-        if updated != current:
-            os.chmod("/proc/self/fd/%d" % fd, updated)
-            changed[0] += 1
+        before = stat.S_IMODE(st.st_mode)
+        if stat.S_ISDIR(st.st_mode):
+            after = before | add
+        else:
+            after = (before | add) & ~drop & mask
+        write(fd, before, after)
+        if after != before:
+            run.changed += 1
 
-    def change_child(dir_fd, name):
-        fd = os.open(name, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd)
-        try:
-            change(fd)
-        finally:
-            os.close(fd)
+    def settle(fd, shown, bits):
+        current = stat.S_IMODE(os.fstat(fd).st_mode)
+        after = (current | bits) & ~drop & mask
+        write(fd, current, after)
+        if after != current and current == stat.S_IMODE(shown.st_mode):
+            run.changed += 1
 
     item_fd, shown = held_for_change(req_id, req, path)
     if item_fd is None:
         return
     try:
-        held = os.fstat(item_fd)
-        if stat.S_ISLNK(held.st_mode):
-            send_error(req_id, "EINVAL", LINK_REFUSED, path)
+        try:
+            held = os.fstat(item_fd)
+            if stat.S_ISLNK(held.st_mode):
+                send_error(req_id, "EINVAL", LINK_REFUSED, path)
+                return
+            if not restore and not still_leads_to(to_bytes(path), shown):
+                send_error(req_id, "ESTALE", "the item changed since Properties showed it", path)
+                return
+            if not restore and stat.S_IMODE(held.st_mode) != stat.S_IMODE(shown.st_mode):
+                send_error(req_id, "ESTALE", "the permissions changed since Properties showed them", path)
+                return
+            if not recursive or not stat.S_ISDIR(held.st_mode):
+                settle(item_fd, held, add)
+                run.reply(req_id, path)
+                return
+        except OSError as e:
+            send_error(req_id, errno_code(e), e.strerror or str(e), path)
             return
-        if not restore and not still_leads_to(to_bytes(path), shown):
-            send_error(req_id, "ESTALE", "the item changed since Properties showed it", path)
-            return
-        if not restore and stat.S_IMODE(held.st_mode) != stat.S_IMODE(shown.st_mode):
-            send_error(req_id, "ESTALE", "the permissions changed since Properties showed them", path)
-            return
-        walk_held(item_fd, recursive, change, change_child)
-        send_done(req_id, path=path, changed=changed[0])
-    except OSError as e:
-        send_error(req_id, errno_code(e), e.strerror or str(e), path)
+        try:
+            before = stat.S_IMODE(held.st_mode)
+            write(item_fd, before, before | add)
+            if before | add != before:
+                run.changed += 1
+            walk_held(item_fd, run, visit, lambda fd, st: settle(fd, st, add))
+            run.at = run.top
+            settle(item_fd, held, add)
+            run.reply(req_id, path)
+        except OSError as e:
+            run.failed(req_id, path, e)
     finally:
         os.close(item_fd)
 
@@ -2017,21 +2107,28 @@ def op_chown(req):
             if not still_leads_to(to_bytes(path), shown):
                 send_error(req_id, "ESTALE", "the item changed since Properties showed it", path)
                 return
-            if stat.S_ISLNK(os.fstat(item_fd).st_mode):
+            held = os.fstat(item_fd)
+            if stat.S_ISLNK(held.st_mode):
                 send_error(req_id, "EINVAL", LINK_REFUSED, path)
                 return
-            changed = [0]
+            run = TreeRun(path)
 
-            def change(fd):
-                os.chown("/proc/self/fd/%d" % fd, uid, gid)
-                changed[0] += 1
+            def visit(folder_fd, name, fd, st):
+                if stat.S_ISLNK(st.st_mode):
+                    os.chown(name, uid, gid, dir_fd=folder_fd, follow_symlinks=False)
+                else:
+                    os.chown("/proc/self/fd/%d" % fd, uid, gid)
+                run.changed += 1
 
-            def change_child(dir_fd, name):
-                os.chown(name, uid, gid, dir_fd=dir_fd, follow_symlinks=False)
-                changed[0] += 1
-
-            walk_held(item_fd, bool(req.get("recursive")), change, change_child)
-            send_done(req_id, path=path, changed=changed[0])
+            os.chown("/proc/self/fd/%d" % item_fd, uid, gid)
+            run.changed += 1
+            if req.get("recursive") and stat.S_ISDIR(held.st_mode):
+                try:
+                    walk_held(item_fd, run, visit)
+                except OSError as e:
+                    run.failed(req_id, path, e)
+                    return
+            run.reply(req_id, path)
         finally:
             os.close(item_fd)
     except OSError as e:

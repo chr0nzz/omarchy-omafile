@@ -600,6 +600,52 @@ class HeldItemChangeTests(HelperTestCase):
         self.assertEqual(self.chmod(self.path("tree"), pin, recursive=True)["code"], "ESTALE")
         self.assertEqual(self.mode("tree/inner.txt"), 0o640)
 
+    def tree(self):
+        for folder in ("tree/a/deep", "tree/b"):
+            os.makedirs(self.path(folder))
+        for folder in ("tree", "tree/a", "tree/a/deep", "tree/b"):
+            os.chmod(self.path(folder), 0o755)
+        for name in ("tree/a/one", "tree/a/deep/two", "tree/b/three"):
+            self.file(name, mode=0o600)
+
+    def test_a_tree_change_that_takes_away_read_and_search_reaches_everything(self):
+        self.tree()
+        done = self.terminal(self.helper.call({"id": self.next_id(), "op": "chmod", "path": self.path("tree"),
+                                               "set": 0, "clear": 0o500, "recursive": True,
+                                               "pin": self.pin(self.path("tree"))}))
+        self.assertEqual(done["t"], "done", done)
+        self.assertEqual(done["changed"], 7)
+        self.assertEqual(done["skipped"], 0)
+        for folder in ("tree", "tree/a", "tree/a/deep", "tree/b"):
+            self.assertEqual(stat.S_IMODE(os.lstat(self.path(folder)).st_mode), 0o255, folder)
+            os.chmod(self.path(folder), 0o755)
+        for name in ("tree/a/one", "tree/a/deep/two", "tree/b/three"):
+            self.assertEqual(self.mode(name), 0o200, name)
+
+    def test_a_tree_change_names_the_folders_it_could_not_open(self):
+        self.tree()
+        os.chmod(self.path("tree", "a"), 0o300)
+        done = self.terminal(self.helper.call({"id": self.next_id(), "op": "chmod", "path": self.path("tree"),
+                                               "set": 0o044, "clear": 0, "recursive": True,
+                                               "pin": self.pin(self.path("tree"))}))
+        self.assertEqual(done["t"], "done", done)
+        self.assertEqual(done["skipped"], 1)
+        self.assertEqual(done["skippedPaths"], [self.path("tree", "a")])
+        self.assertEqual(self.mode("tree/b/three"), 0o644)
+        os.chmod(self.path("tree", "a"), 0o700)
+        self.assertEqual(self.mode("tree/a/one"), 0o600, "what is inside is left as it was")
+
+    def test_an_ownership_change_of_a_tree_names_the_folders_it_could_not_open(self):
+        self.tree()
+        os.chmod(self.path("tree", "a"), 0o300)
+        done = self.terminal(self.helper.call({"id": self.next_id(), "op": "chown", "path": self.path("tree"),
+                                               "group": str(os.getegid()), "recursive": True,
+                                               "pin": self.pin(self.path("tree"))}))
+        self.assertEqual(done["t"], "done", done)
+        self.assertEqual(done["skipped"], 1)
+        self.assertEqual(done["skippedPaths"], [self.path("tree", "a")])
+        os.chmod(self.path("tree", "a"), 0o755)
+
 
 class PrivilegedOwnershipTests(HelperTestCase):
     def swap(self):

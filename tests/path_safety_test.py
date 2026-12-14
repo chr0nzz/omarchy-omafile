@@ -261,6 +261,39 @@ class PathSafetyTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(os.stat(tree / "sub" / "file").st_mode), 0o644)
         self.assertEqual(stat.S_IMODE(os.stat(outside / "secret").st_mode), 0o600)
 
+    def test_an_interrupted_tree_change_says_how_far_it_got(self):
+        tree = self.root / "tree"
+        (tree / "sub").mkdir(parents=True)
+        for name in ("a", "sub/b", "sub/c"):
+            (tree / name).write_text("x")
+            os.chmod(tree / name, 0o600)
+        os.chmod(tree / "sub", 0o700)
+        os.chmod(tree, 0o700)
+        stuck = os.stat(tree / "sub" / "b")
+        real_chmod = os.chmod
+
+        def refuse_one(target, mode, *args, **kwargs):
+            if isinstance(target, str) and target.startswith("/proc/self/fd/"):
+                st = os.stat(target)
+                if (st.st_dev, st.st_ino) == (stuck.st_dev, stuck.st_ino):
+                    raise PermissionError(errno.EPERM, "Operation not permitted")
+            return real_chmod(target, mode, *args, **kwargs)
+
+        pin = self.held(tree)["pin"]
+        with Capture(self.helper) as cap, patch.object(self.helper.os, "chmod", side_effect=refuse_one):
+            self.helper.op_chmod({"id": 1, "path": str(tree), "set": 0o044, "clear": 0, "recursive": True,
+                                  "pin": pin})
+        errors = [m for m in cap.emitted if m.get("t") == "error"]
+        self.assertEqual(len(errors), 1, cap.emitted)
+        self.assertEqual(errors[0]["code"], "EPERM")
+        self.assertEqual(errors[0]["path"], str(tree))
+        self.assertEqual(errors[0]["failed"], str(tree / "sub" / "b"))
+        changed = [p for p in (tree, tree / "a", tree / "sub", tree / "sub" / "c")
+                   if stat.S_IMODE(os.stat(p).st_mode) & 0o044]
+        self.assertIn(tree, changed, "the folder itself takes the new bits first")
+        self.assertEqual(errors[0]["changed"], len(changed))
+        self.assertEqual(stat.S_IMODE(os.stat(tree / "sub" / "b").st_mode), 0o600)
+
     def trash(self, path):
         with Capture(self.helper) as cap:
             self.helper.op_trash({"id": 1, "paths": [str(path)]})
