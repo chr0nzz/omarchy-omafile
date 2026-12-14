@@ -6333,28 +6333,49 @@ def handle_line(raw):
                 ACTIVE_THREADS.remove(t)
         send_error(req["id"], "EAGAIN", "the helper is too busy, try again")
 
+def cancel_inflight():
+    with INFLIGHT_LOCK:
+        events = [info["cancel"] for info in INFLIGHT.values()]
+    for ev in events:
+        ev.set()
+
+
+def stop_reading(signum, frame):
+    try:
+        fd = os.open(os.devnull, os.O_RDONLY | os.O_CLOEXEC)
+    except OSError:
+        return
+    try:
+        os.dup2(fd, 0)
+    finally:
+        os.close(fd)
+
+
+def shutdown():
+    close_elevated()
+    while True:
+        cancel_inflight()
+        with ACTIVE_THREADS_LOCK:
+            remaining = list(ACTIVE_THREADS)
+        if not remaining:
+            break
+        for t in remaining:
+            t.join(timeout=0.1)
+
+
 def main():
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="strict")
     except AttributeError:
         pass
+    signal.signal(signal.SIGTERM, stop_reading)
     for raw in sys.stdin.buffer:
         try:
             handle_line(raw)
         except Exception as e:
             sys.stderr.write("bad request line: %s\n" % e)
             sys.stderr.flush()
-    close_elevated()
-    deadline = time.monotonic() + 15.0
-    while True:
-        with ACTIVE_THREADS_LOCK:
-            remaining = list(ACTIVE_THREADS)
-        with ELEVATED_LOCK:
-            waiting = bool(ELEVATED)
-        if not remaining or (not waiting and time.monotonic() >= deadline):
-            break
-        for t in remaining:
-            t.join(timeout=0.1)
+    shutdown()
 
 if __name__ == "__main__":
     main()

@@ -5,6 +5,7 @@ import os
 import queue
 import shlex
 import shutil
+import signal
 import stat
 import struct
 import pwd
@@ -2662,6 +2663,52 @@ class CancelTests(HelperTestCase):
             self.assertEqual(final["code"], "ECANCELED")
         cancel_msgs = self.helper.collect_until(cancel_id)
         self.assertEqual(self.terminal(cancel_msgs)["t"], "done")
+
+class ShutdownTests(HelperTestCase):
+    def paused_copy(self):
+        os.makedirs(self.path("s"))
+        os.makedirs(self.path("d"))
+        for side in ("s", "d"):
+            with open(self.path(side, "x.txt"), "w") as f:
+                f.write(side)
+        req = self.next_id()
+        self.helper.send({"id": req, "op": "copy", "sources": [self.path("s", "x.txt")], "dest": self.path("d"), "conflict": "ask"})
+        msgs = []
+        while not any(m.get("t") == "conflict" for m in msgs):
+            msg = self.helper.q.get(timeout=10)
+            if msg.get("id") == req:
+                msgs.append(msg)
+        return req
+
+    def ending(self, req):
+        started = time.monotonic()
+        self.helper.proc.wait(timeout=10)
+        took = time.monotonic() - started
+        self.helper.reader.join(timeout=5)
+        msgs = []
+        while not self.helper.q.empty():
+            msg = self.helper.q.get()
+            if msg.get("id") == req:
+                msgs.append(msg)
+        return took, msgs
+
+    def test_closing_stdin_cancels_running_jobs_and_exits(self):
+        req = self.paused_copy()
+        self.helper.proc.stdin.close()
+        took, msgs = self.ending(req)
+        self.assertLess(took, 5, "a job waiting on an answer is cancelled, not waited out")
+        self.assertEqual(self.helper.proc.returncode, 0)
+        self.assertEqual([m.get("code") for m in msgs], ["ECANCELED"])
+        self.assertEqual(sorted(os.listdir(self.path("d"))), ["x.txt"])
+
+    def test_sigterm_cancels_running_jobs_and_exits(self):
+        req = self.paused_copy()
+        self.helper.proc.send_signal(signal.SIGTERM)
+        took, msgs = self.ending(req)
+        self.assertLess(took, 5)
+        self.assertEqual(self.helper.proc.returncode, 0, "the helper stops on its own terms")
+        self.assertEqual([m.get("code") for m in msgs], ["ECANCELED"])
+
 
 class PingTests(HelperTestCase):
     def test_ping(self):
