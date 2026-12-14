@@ -198,11 +198,11 @@ Item {
     }
   }
 
-  function cancel(id) {
+  function cancel(id, keepHandler) {
     if (!id) return
     request({ op: "cancel", target: id }, null)
     var entry = _pending[id]
-    if (!entry || !entry.keepOnCancel) releasePending(id)
+    if (keepHandler !== true && (!entry || !entry.keepOnCancel)) releasePending(id)
   }
 
   function handleHelperExit() {
@@ -743,8 +743,7 @@ Item {
   }
 
   function cancelTransfer(id) {
-    if (!id) return
-    request({ op: "cancel", target: id }, null)
+    cancel(id, true)
     updateTransfer(id, { state: "cancelled" })
   }
 
