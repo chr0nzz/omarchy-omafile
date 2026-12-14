@@ -213,7 +213,7 @@ def run(exe, args, event, cwd=None, consume=None, limit=32 << 20, header_only=Fa
         if proc.returncode and (err or not failures):
             message = err.decode("utf-8", "replace").strip() or "7-Zip exited with code %d" % proc.returncode
             if not recover or failures or not recover(proc.returncode, message):
-                raise ArchiveError(message)
+                raise ArchiveError(clip(message, MESSAGE_CHARS))
         if failures:
             raise failures[0]
         return out.decode("utf-8") if out else ""
@@ -272,6 +272,8 @@ def listing(exe, path, event, password="", large=False, warn=None):
     rows = ArchiveDirectory()
     header = []
     notices = {}
+    unaddressable = []
+    duplicates = []
 
     def read(pipe):
         rec = {}
@@ -328,10 +330,10 @@ def listing(exe, path, event, password="", large=False, warn=None):
             return
         try:
             member(name)
-        except ArchiveError as e:
+        except ArchiveError:
             if not warn:
                 raise
-            notices[str(e)] = True
+            unaddressable.append(name)
             rows.filtered = True
             return
         mode = re.search(r"(?:^| )([-0dlbcps])([rwxStTs-]{9})(?:$| )", attrs + " " + rec.get("Mode", ""))
@@ -339,7 +341,7 @@ def listing(exe, path, event, password="", large=False, warn=None):
         if name in rows:
             if warn is None:
                 raise ArchiveError("Archive contains duplicate member names")
-            notices["Duplicate member, keeping the first: " + name] = True
+            duplicates.append(name)
             rows.ambiguous = True
             if reason or rows[name]["folder"] != directory:
                 rows[name]["special"] = True
@@ -361,7 +363,8 @@ def listing(exe, path, event, password="", large=False, warn=None):
     def recover(code, message):
         if not warn:
             return False
-        if code == 2 and rows and rows.damaged and notices and set(notices) <= {"Unexpected end of archive", "Headers Error"}:
+        if (code == 2 and rows and rows.damaged and notices and not unaddressable and not duplicates
+                and set(notices) <= {"Unexpected end of archive", "Headers Error"}):
             return message == "7-Zip exited with code 2" or all(s.strip() in ("", "ERRORS:", *notices) for s in message.splitlines())
         if code != 1:
             return False
@@ -371,6 +374,10 @@ def listing(exe, path, event, password="", large=False, warn=None):
     if warn:
         for message in notices:
             warn(message)
+        if unaddressable:
+            warn("Skipping name 7-Zip cannot address (%d): %s" % (len(unaddressable), sample_names(unaddressable)))
+        if duplicates:
+            warn("Duplicate members, keeping the first (%d): %s" % (len(duplicates), sample_names(duplicates)))
     header = "\n".join(header)
     kind = re.search(r"^Type = (.+)$", header, re.M)
     if not kind:
@@ -543,10 +550,10 @@ def unpack(exe, source, rows, names, root, event, threads, password, warn=None):
                     unknown = True
         elif not category.upper().startswith("WARNING"):
             unknown = True
-        record = diagnostics.setdefault(category, [0, []])
+        record = diagnostics.setdefault(clip(category, 200), [0, []])
         record[0] += 1
         if len(record[1]) < 3:
-            record[1].append(line)
+            record[1].append(clip(line, 300))
 
     def recover(code, message):
         if not warn or code not in (1, 2) or (code == 2 and (unknown or not diagnostics)):
@@ -559,6 +566,7 @@ def unpack(exe, source, rows, names, root, event, threads, password, warn=None):
     if not filtered or selectors.stat().st_size:
         run(exe, args, event, cwd=root.parent, password=password, recover=recover, diagnostic=diagnostic)
     extracted = set()
+    unverified = []
     def inspect(folder, prefix):
         with os.scandir(folder) as entries:
             for entry in entries:
@@ -574,8 +582,7 @@ def unpack(exe, source, rows, names, root, event, threads, password, warn=None):
                 if (not directory and rows.damaged and name not in failed
                         and not intact(entry.path, info.st_size, rows[name], event)):
                     failed.add(name)
-                    if warn:
-                        warn("Skipping unverified member: " + name)
+                    unverified.append(name)
                 if name in failed:
                     os.unlink(entry.path)
                     continue
@@ -585,6 +592,8 @@ def unpack(exe, source, rows, names, root, event, threads, password, warn=None):
                 if directory:
                     inspect(entry.path, name + "/")
     inspect(root, "")
+    if unverified and warn:
+        warn("Skipping unverified member (%d): %s" % (len(unverified), sample_names(unverified)))
     if filtered:
         for name in sorted(expected.copy()):
             if rows[name]["folder"]:
@@ -618,9 +627,20 @@ def list_line(name):
     return '"' + name + '"\n'
 
 
+def clip(text, limit):
+    text = str(text)
+    return text if len(text) <= limit else text[:limit] + "…"
+
+
+def shown(name):
+    if not name.isprintable():
+        name = name.encode("unicode_escape", "backslashreplace").decode("ascii", "replace")
+    return name if len(name) <= 100 else name[:48] + "…" + name[-48:]
+
+
 def sample_names(names):
     first = sorted(names)[:8]
-    return ", ".join(first) + (" (+%d more)" % (len(names) - len(first)) if len(names) > len(first) else "")
+    return ", ".join(map(shown, first)) + (" (+%d more)" % (len(names) - len(first)) if len(names) > len(first) else "")
 
 
 def wrapped_tar(archive, payload):
@@ -736,22 +756,39 @@ def directory_page(exe, path, req, event, warn, layer):
                 pages=last+1, total=total, multipart=multi, protected=protected)
 
 
+WARNING_LIMIT = 50
+WARNING_CHARS = 16384
+MESSAGE_CHARS = 2048
+
+
 def process(exe, req, event, conflict, deliver, confirm=None, progress=None):
     from sevenzip_layers import dispatch
-    notices = []
+    seen = set()
+    kept = []
+    size = dropped = 0
     def warn(message):
+        nonlocal size, dropped
         checked(event)
-        if message in notices:
+        message = clip(message, MESSAGE_CHARS)
+        if message in seen:
             return
+        if len(seen) < 4096:
+            seen.add(message)
         if req["action"] != "list":
             if confirm is None:
                 raise ArchiveError(message)
             if not confirm(message):
                 raise ArchiveError("Cancelled")
-        notices.append(message)
+        if len(kept) < WARNING_LIMIT and size + len(message) <= WARNING_CHARS:
+            kept.append(message)
+            size += len(message)
+        else:
+            dropped += 1
     result = dispatch(exe, req, event, conflict, deliver, warn, progress)
-    if notices:
-        result["warnings"] = notices
+    if dropped:
+        kept.append("(+%d more warnings)" % dropped)
+    if kept:
+        result["warnings"] = kept
     return result
 
 

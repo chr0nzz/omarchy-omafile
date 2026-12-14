@@ -88,6 +88,13 @@ C.Popup {
     open()
     if (which === "view") reload()
   }
+  function clipped(text, limit) {
+    const s = String(text ?? "")
+    return s.length > limit ? s.slice(0, limit) + "…" : s
+  }
+  function joined(lines) {
+    return clipped((lines || []).slice(0, 60).map(l => clipped(l, 2000)).join("\n"), 8000)
+  }
   function browse(where) {
     folder = where; search.clear(); debounce.stop(); reload()
   }
@@ -147,20 +154,21 @@ C.Popup {
       password: password.visible ? password.text : "" }, fields), {
       onData: m => {
         if (current !== generation) return
+        if (m.t === "archiveWarning") m.message = clipped(m.message, 2000)
         if (m.t === "conflict" || m.t === "archiveWarning") { collision = m; applyAll.checked = false }
-        if (m.t === "progress") { percent = Math.max(0, Math.min(100, Number(m.percent) || 0)); if (m.current) message = Model.basename(m.current) }
+        if (m.t === "progress") { percent = Math.max(0, Math.min(100, Number(m.percent) || 0)); if (m.current) message = clipped(Model.basename(m.current), 300) }
       },
       onDone: m => {
         if (current !== generation) { if (m.nested) closeLayer(m.nested, archive); return }
         job = 0; reading = false; collision = null; percent = -1
         let errors = m.errors || []
-        if (m.warnings && m.warnings.length) logText = m.warnings.join("\n")
-        message = errors.length ? errors[0].message : (m.skipped ? m.skipped + " skipped" : "")
+        if (m.warnings && m.warnings.length) logText = joined(m.warnings)
+        message = clipped(errors.length ? errors[0].message : (m.skipped ? m.skipped + " skipped" : ""), 1000)
         if (done) done(m)
       },
       onError: m => {
         if (current !== generation) return
-        job = 0; reading = false; collision = null; percent = -1; message = m.message || "7-Zip failed"
+        job = 0; reading = false; collision = null; percent = -1; message = clipped(m.message || "7-Zip failed", 1000)
         if (action === "list") { kind = ""; filtered = []; chosen = ({}); total = 0; mutableArchive = false }
       }
     })
@@ -171,7 +179,7 @@ C.Popup {
     request("list", {page: requestedPage, query: search.text}, m => {
       kind = m.kind; filtered = m.rows; page = m.page; pages = m.pages; total = m.total; folder = m.folder
       mutableArchive = (!layer || layer.writable) && !m.multipart && !m.protected && ["7z","zip","tar","wim"].includes(kind)
-      list.positionViewAtBeginning(); message = note || (m.warnings || []).join("\n")
+      list.positionViewAtBeginning(); message = clipped(note || joined(m.warnings), 1000)
     })
   }
   function paste() {
