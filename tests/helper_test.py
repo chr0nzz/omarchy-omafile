@@ -585,6 +585,21 @@ class HeldItemChangeTests(HelperTestCase):
         self.assertEqual(self.mode("real.txt"), 0o640)
         self.assertEqual(self.mode("fifo"), 0o640)
 
+    def test_a_permission_change_after_the_bits_changed_is_refused(self):
+        target = self.file("mine.txt")
+        pin = self.pin(target)
+        os.chmod(target, 0o600)
+        err = self.chmod(target, pin)
+        self.assertEqual(err["code"], "ESTALE")
+        self.assertEqual(err["message"], "the permissions changed since Properties showed them")
+        self.assertEqual(self.mode("mine.txt"), 0o600)
+        os.makedirs(self.path("tree"))
+        self.file("tree/inner.txt")
+        pin = self.pin(self.path("tree"))
+        os.chmod(self.path("tree"), 0o700)
+        self.assertEqual(self.chmod(self.path("tree"), pin, recursive=True)["code"], "ESTALE")
+        self.assertEqual(self.mode("tree/inner.txt"), 0o640)
+
 
 class PrivilegedOwnershipTests(HelperTestCase):
     def swap(self):

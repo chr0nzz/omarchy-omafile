@@ -1849,11 +1849,15 @@ def op_chmod(req):
     if item_fd is None:
         return
     try:
-        if stat.S_ISLNK(os.fstat(item_fd).st_mode):
+        held = os.fstat(item_fd)
+        if stat.S_ISLNK(held.st_mode):
             send_error(req_id, "EINVAL", LINK_REFUSED, path)
             return
         if not restore and not still_leads_to(to_bytes(path), shown):
             send_error(req_id, "ESTALE", "the item changed since Properties showed it", path)
+            return
+        if not restore and stat.S_IMODE(held.st_mode) != stat.S_IMODE(shown.st_mode):
+            send_error(req_id, "ESTALE", "the permissions changed since Properties showed them", path)
             return
         walk_held(item_fd, recursive, change, change_child)
         send_done(req_id, path=path, changed=changed[0])
