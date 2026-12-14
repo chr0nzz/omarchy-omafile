@@ -62,8 +62,8 @@ TestCase {
     compare(statusText, "Copied fragment for file.md"); compare(opened.length, 1)
     tool.launch(2, false)
     compare(payload.mode, "make")
-    reply.onDone({id: 41, copied: "url"})
-    compare(statusText, "Copied full link for file.md"); compare(opened.length, 1)
+    reply.onDone({id: 41, copied: "url", note: ""})
+    compare(statusText, "Link for file.md is over 120,000 bytes, copied instead of opened"); compare(opened.length, 1)
   }
   function test_codec_change_is_reported() {
     enabledSetting = true

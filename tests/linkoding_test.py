@@ -1,3 +1,5 @@
+import importlib.machinery
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -275,3 +277,53 @@ class Linkoding(unittest.TestCase):
             self.assertEqual(url, "https://example.com/mk/" + code)
             self.assertNotEqual(other, code)
 
+
+class LinkoderOp(unittest.TestCase):
+    def setUp(self):
+        path = Path(__file__).resolve().parents[1] / "bin" / "omafile-helper"
+        loader = importlib.machinery.SourceFileLoader("linkoder_helper", str(path))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        self.helper = importlib.util.module_from_spec(spec)
+        loader.exec_module(self.helper)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+
+    def program(self, name, body):
+        path = self.dir / name
+        path.write_text("#!/bin/sh\n" + body)
+        path.chmod(0o700)
+        return str(path)
+
+    def clipboard(self, sensitive):
+        usage = "  --sensitive\t\tHint that the content is sensitive." if sensitive else "  --type mime"
+        return self.program("wl-copy-%d" % sensitive, 'if [ "$1" = --help ]; then echo "%s"; exit 0; fi\n'
+                            'printf "%%s\\n" "$@" > "%s/args"\ncat > "%s/data"\n' % (usage, self.dir, self.dir))
+
+    def test_linkoder_copies_are_marked_sensitive_when_wl_copy_supports_it(self):
+        for sensitive in (True, False):
+            fake = self.clipboard(sensitive)
+            with patch.object(self.helper, "trusted_program", return_value=fake):
+                self.helper.copy_sensitive_text("https://example.org/#m:abc")
+            args = (self.dir / "args").read_text().split()
+            self.assertEqual(args, (["--sensitive"] if sensitive else []) + ["--type", "text/plain;charset=utf-8"])
+            self.assertEqual((self.dir / "data").read_text(), "https://example.org/#m:abc")
+
+    def test_long_links_are_copied_and_the_done_message_says_so(self):
+        source = self.dir / "notes.md"
+        source.write_text("# Notes")
+        long_code = "#m:" + "a" * 130000
+        programs = {"bun": self.program("bun", 'cat > /dev/null\nprintf "%s"\n' % long_code),
+                    "wl-copy": self.clipboard(True)}
+        def lookup(name):
+            if name not in programs:
+                raise FileNotFoundError(name)
+            return programs[name]
+        req = dict(id=7, op="linkoder", path=str(source), mode="safe", variant="v3",
+                   linkBase="ln.example.org", makeBase="mk.example.org")
+        with patch.object(self.helper, "trusted_program", side_effect=lookup), \
+                patch.object(self.helper, "emit") as emit:
+            self.helper.dispatch(req)
+        self.assertEqual(emit.call_args.args[0], {"id": 7, "t": "done", "note": "", "copied": "url"})
+        self.assertEqual((self.dir / "data").read_text(), "https://ln.example.org/" + long_code)
+        self.assertEqual((self.dir / "args").read_text().split()[0], "--sensitive")

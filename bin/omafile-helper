@@ -4126,16 +4126,30 @@ def op_cliptext(req):
     send_done(req_id, text=data.decode("utf-8", "replace"))
 
 
+WL_COPY_SENSITIVE = {}
+
+
+def copy_sensitive_text(text):
+    program = trusted_program("wl-copy")
+    if program not in WL_COPY_SENSITIVE:
+        try:
+            usage = subprocess.run([program, "--help"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, env=trusted_env(), timeout=3).stdout
+        except (OSError, subprocess.SubprocessError):
+            usage = b""
+        WL_COPY_SENSITIVE[program] = b"--sensitive" in usage
+    flags = ["--sensitive"] if WL_COPY_SENSITIVE[program] else []
+    subprocess.run([program] + flags + ["--type", "text/plain;charset=utf-8"],
+                   input=text.encode("utf-8"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                   env=trusted_env(), timeout=5, check=True)
+
+
 def op_linkoder(req, event):
     import linkoding
     path = req.get("path")
     if not isinstance(path, str) or not os.path.isabs(path):
         send_error(req["id"], "EINVAL", "Select a regular file")
         return
-    def copy(text):
-        subprocess.run([trusted_program("wl-copy"), "--type", "text/plain;charset=utf-8"],
-                       input=text.encode("utf-8"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                       env=trusted_env(), timeout=5, check=True)
     try:
         parent, leaf = open_parent_safely(resolve_trusted_leaf(to_bytes(path)))
         try:
@@ -4149,7 +4163,7 @@ def op_linkoder(req, event):
         finally:
             os.close(fd)
         linkoding.check_cancelled(event)
-        send_done(req["id"], note=note, **linkoding.deliver(code, url, req.get("fragment") is True, copy))
+        send_done(req["id"], note=note, **linkoding.deliver(code, url, req.get("fragment") is True, copy_sensitive_text))
     except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as e:
         send_error(req["id"], "ECANCELED" if event.is_set() else "ELNKR", str(e), path)
 

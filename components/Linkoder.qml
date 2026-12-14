@@ -30,7 +30,7 @@ QtObject {
         const error = m.url ? service.openLinkoderUrl(m.url) : ""
         const message = m.url ? (error || "Opened link for " + name)
           : m.copied === "fragment" ? "Copied fragment for " + name
-          : "Copied full link for " + name
+          : "Link for " + name + " is over 120,000 bytes, copied instead of opened"
         browser.statusText = m.note && !error ? message + " (" + m.note + ")" : message
       },
       onError: m => {
