@@ -9,7 +9,7 @@ const loadModule = require('./load.js');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'components', 'ArchivePanel.qml'), 'utf8');
 
-const helpers = ['clipped', 'joined'];
+const helpers = ['clipped', 'joined', 'settled'];
 
 function panel(names) {
   const requests = [];
@@ -62,4 +62,39 @@ test('warnings from a listing are cut before they reach the status line', () => 
   c.reload();
   requests[0].handlers.onDone({ kind: 'tar', rows: [], page: 0, pages: 1, total: 0, folder: '', warnings: flood });
   assert.ok(c.message.length <= 1001, 'message ' + c.message.length);
+});
+
+test('a change that settles after the panel closed reports in the status bar', () => {
+  const { c, requests } = panel(['request']);
+  c.request('move', { members: ['go.txt'] }, null);
+  assert.equal(requests[0].handlers.keepOnCancel, true);
+  c.job = 0; c.generation++;
+  requests[0].handlers.onDone({ sourceRetained: true, warnings: ['Archive left unchanged: Cancelled'] });
+  assert.equal(c.browser.statusText, 'Copied out; photos.zip left unchanged');
+  assert.equal(c.browser.refreshed, 1);
+  c.request('add', {}, null);
+  c.job = 0; c.generation++;
+  requests[1].handlers.onDone({ skipped: 0 });
+  assert.equal(c.browser.statusText, 'Added to photos.zip');
+  c.request('move', {}, null);
+  c.job = 0; c.generation++;
+  requests[2].handlers.onDone({ copied: 1 });
+  assert.equal(c.browser.statusText, 'Moved out of photos.zip');
+  c.request('create', {}, null);
+  c.job = 0; c.generation++;
+  requests[3].handlers.onError({ code: 'ECANCELED', message: 'Cancelled' });
+  assert.equal(c.browser.statusText, 'Archive not created');
+  c.request('add', {}, null);
+  c.job = 0; c.generation++;
+  requests[4].handlers.onError({ code: 'ECANCELED', message: 'Cancelled' });
+  assert.equal(c.browser.statusText, 'photos.zip left unchanged');
+});
+
+test('reading an archive is forgotten once cancelled', () => {
+  const { c, requests } = panel(['request']);
+  c.request('list', {}, null);
+  assert.ok(!requests[0].handlers.keepOnCancel);
+  c.job = 0; c.generation++;
+  requests[0].handlers.onDone({ rows: [] });
+  assert.equal(c.browser.statusText, '');
 });

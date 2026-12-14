@@ -880,13 +880,25 @@ WARNING_CHARS = 16384
 MESSAGE_CHARS = 2048
 
 
+def retained(result, err):
+    result["sourceRetained"] = True
+    result["warnings"] = result.get("warnings", []) + ["Archive left unchanged: " + clip(err, MESSAGE_CHARS)]
+    return result
+
+
 def process(exe, req, event, conflict, deliver, confirm=None, progress=None):
     from sevenzip_layers import dispatch
     seen = set()
     kept = []
     size = dropped = 0
-    def warn(message):
+    def keep(message):
         nonlocal size, dropped
+        if len(kept) < WARNING_LIMIT and size + len(message) <= WARNING_CHARS:
+            kept.append(message)
+            size += len(message)
+        else:
+            dropped += 1
+    def warn(message):
         checked(event)
         message = clip(message, MESSAGE_CHARS)
         if message in seen:
@@ -898,12 +910,10 @@ def process(exe, req, event, conflict, deliver, confirm=None, progress=None):
                 raise ArchiveError(message)
             if not confirm(message):
                 raise ArchiveError("Cancelled")
-        if len(kept) < WARNING_LIMIT and size + len(message) <= WARNING_CHARS:
-            kept.append(message)
-            size += len(message)
-        else:
-            dropped += 1
+        keep(message)
     result = dispatch(exe, req, event, conflict, deliver, warn, progress)
+    for message in result.pop("warnings", []):
+        keep(clip(message, MESSAGE_CHARS))
     if dropped:
         kept.append("(+%d more warnings)" % dropped)
     if kept:
@@ -1005,19 +1015,30 @@ def process_at(exe, req, event, conflict, deliver, warn, original, layer=None, p
                 if archive.is_relative_to(head) or private.is_relative_to(head) or original.resolve().is_relative_to(head):
                     raise ArchiveError("Choose another destination; a member would overwrite the archive")
             result = deliver(outputs, dest) if outputs else {"nothingExtracted": True}
-            if action == "move" and not complete:
+            if action == "move" and (not complete or result.get("errors")):
                 result["sourceRetained"] = True
-            if action == "move" and complete and not result.get("errors"):
-                gone = {n for n in names if not still_present(stage / n)}
-                remove = [n for n in gone if not rows[n].get("implicit") and not any(p in gone and not rows[p].get("implicit") for p in parents(n))]
-                if remove:
-                    def remove_copied(w):
-                        remove_members(exe, w, remove, event, rows)
-                        remaining = listing(exe, w, event, large=True)[1]
-                        expected = {n for n in rows if not rows[n].get("implicit") and n not in gone}
-                        if expected != {n for n in remaining if not remaining[n].get("implicit")}:
-                            raise ArchiveError("7-Zip changed unexpected members; original archive retained")
-                    edit(exe, path, version, kind, event, remove_copied)
+            elif action == "move":
+                try:
+                    gone = set()
+                    for n in names:
+                        checked(event)
+                        if not still_present(stage / n):
+                            gone.add(n)
+                    remove = []
+                    for n in gone:
+                        checked(event)
+                        if not rows[n].get("implicit") and not any(p in gone and not rows[p].get("implicit") for p in parents(n)):
+                            remove.append(n)
+                    if remove:
+                        def remove_copied(w):
+                            remove_members(exe, w, remove, event, rows)
+                            remaining = listing(exe, w, event, large=True)[1]
+                            expected = {n for n in rows if not rows[n].get("implicit") and n not in gone}
+                            if expected != {n for n in remaining if not remaining[n].get("implicit")}:
+                                raise ArchiveError("7-Zip changed unexpected members")
+                        edit(exe, path, version, kind, event, remove_copied)
+                except (ValueError, OSError) as err:
+                    retained(result, err)
             return result
     if action not in ("create", "add"):
         raise ArchiveError("Unknown archive action")

@@ -163,7 +163,7 @@ def move_out(exe, req, event, conflict, deliver, warn, node, progress=None):
             shutil.copymode(node.root, local)
             os.replace(local, node.root)
         except (ValueError, OSError) as err:
-            raise z.ArchiveError("Files copied out; original archive not replaced: " + str(err)) from err
+            return z.retained(result, err)
         return dict(result, rewritten=True)
 
 

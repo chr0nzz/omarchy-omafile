@@ -146,12 +146,14 @@ C.Popup {
     }
     const archive = path
     const current = ++generation
+    const mutating = ["create", "add", "move"].includes(action)
     reading = action === "list"
     storing = action === "create" || action === "add"
     percent = -1
     message = "7-Zip: " + action + "…"
     job = service.request(Object.assign({ op: "sevenzip", action: action, path: path, folder: folder, nested: layer ? layer.token : "",
       password: password.visible ? password.text : "" }, fields), {
+      keepOnCancel: mutating,
       onData: m => {
         if (current !== generation) return
         if (m.t === "archiveWarning") m.message = clipped(m.message, 2000)
@@ -159,7 +161,7 @@ C.Popup {
         if (m.t === "progress") { percent = Math.max(0, Math.min(100, Number(m.percent) || 0)); if (m.current) message = clipped(Model.basename(m.current), 300) }
       },
       onDone: m => {
-        if (current !== generation) { if (m.nested) closeLayer(m.nested, archive); return }
+        if (current !== generation) { if (m.nested) closeLayer(m.nested, archive); if (mutating) settled(action, archive, m, null); return }
         job = 0; reading = false; collision = null; percent = -1
         let errors = m.errors || []
         if (m.warnings && m.warnings.length) logText = joined(m.warnings)
@@ -167,11 +169,21 @@ C.Popup {
         if (done) done(m)
       },
       onError: m => {
-        if (current !== generation) return
+        if (current !== generation) { if (mutating) settled(action, archive, null, m); return }
         job = 0; reading = false; collision = null; percent = -1; message = clipped(m.message || "7-Zip failed", 1000)
         if (action === "list") { kind = ""; filtered = []; chosen = ({}); total = 0; mutableArchive = false }
       }
     })
+  }
+  function settled(action, archive, m, failure) {
+    browser.activePane().refresh()
+    const name = Model.basename(archive)
+    if (failure) {
+      browser.statusText = failure.code === "ECANCELED" ? (action === "create" ? "Archive not created" : name + " left unchanged") : clipped(failure.message || "7-Zip failed", 300)
+      return
+    }
+    browser.statusText = action === "create" ? "Created " + archive : action === "add" ? "Added to " + name
+      : m.sourceRetained ? "Copied out; " + name + " left unchanged" : "Moved out of " + name
   }
   function reload(note, requestedPage) {
     if (requestedPage === undefined) { chosen = ({}); requestedPage = 0 }
@@ -199,7 +211,7 @@ C.Popup {
     if (mode !== "extract") fields.members = Object.keys(chosen).map(k => k.slice(1))
     request(move ? "move" : "extract", fields, m => {
       browser.activePane().refresh()
-      const note = m.nothingExtracted ? "Nothing extracted to " + destination.text : m.sourceRetained ? "Copied readable files; source archive retained" : message || (move ? "Moved to " : mode === "view" ? "Copied to " : "Extracted to ") + destination.text
+      const note = m.nothingExtracted ? "Nothing extracted to " + destination.text : m.sourceRetained ? "Copied out; archive left unchanged" : message || (move ? "Moved to " : mode === "view" ? "Copied to " : "Extracted to ") + destination.text
       if (m.errors && m.errors.length) return
       if (m.rewritten) { pendingAction = ""; dropLayers(); showFolder(""); browser.statusText = note; return }
       if (mode === "extract") {

@@ -5781,7 +5781,6 @@ def op_sevenzip(req, event):
             ACTIVE_ARCHIVES.add(key)
     try:
         result = sevenzip.process(sevenzip_program(), req, event, conflict, deliver, confirm, progress)
-        sevenzip.checked(event)
         send_done(req_id, **result)
     except DeliveryReported:
         pass

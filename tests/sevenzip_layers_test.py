@@ -181,6 +181,27 @@ class ArchiveLayers(unittest.TestCase):
         self.assertFalse(list(self.base.glob(".omafile-*")))
         self.assertFalse(list(private.iterdir()))
 
+    def test_cancelling_a_nested_move_after_delivery_reports_what_happened(self):
+        self.bundle()
+        before = self.archive.read_bytes()
+        inside = self.request("openInside", member="bundle.tar")["nested"]
+        event = threading.Event()
+        def deliver(paths, dest):
+            for path in paths:
+                shutil.move(str(path), dest)
+            event.set()
+            return {}
+        try:
+            result = z.process(self.exe, dict(action="move", path=str(self.archive), dest=str(self.dest), nested=inside,
+                                              members=["tree/one"], folder="tree"), event, None, deliver, lambda m: True)
+        finally:
+            self.request("closeInside", nested=inside)
+        self.assertTrue(result["sourceRetained"])
+        self.assertEqual(["Archive left unchanged: Cancelled"], result["warnings"])
+        self.assertEqual((self.dest / "one").read_bytes(), b"one")
+        self.assertEqual(self.archive.read_bytes(), before)
+        self.assertFalse(list(self.base.glob(".omafile-*")))
+
     def test_open_inside_refuses_a_shared_runtime_folder(self):
         self.bundle()
         self.runtime.chmod(0o755)
@@ -251,8 +272,10 @@ class ArchiveLayers(unittest.TestCase):
         inside = self.request("openInside", member="bundle.tar")["nested"]
         try:
             with patch("sevenzip_layers.replace_layer", side_effect=OSError("disk full")):
-                with self.assertRaisesRegex(z.ArchiveError, "original archive not replaced"):
-                    self.request("move", nested=inside, members=["tree/one"], folder="tree")
+                result = self.request("move", nested=inside, members=["tree/one"], folder="tree")
+            self.assertTrue(result["sourceRetained"])
+            self.assertEqual(["Archive left unchanged: disk full"], result["warnings"])
+            self.assertNotIn("rewritten", result)
             self.assertEqual((self.dest / "one").read_bytes(), b"one")
             self.assertEqual(self.archive.read_bytes(), before)
         finally:

@@ -288,6 +288,42 @@ class ArchiveWorkflow(unittest.TestCase):
                 self.assertEqual(archive.read("group/a"), b"original")
                 self.assertNotIn("group/b", archive.namelist())
 
+    def test_cancelling_a_move_after_delivery_reports_what_happened(self):
+        self.call("create", format="zip", sources=[self.file("keep.txt", "k"), self.file("go.txt", "g")])
+        before = self.archive.read_bytes()
+        event = threading.Event()
+        def deliver(paths, dest):
+            for path in paths:
+                shutil.move(str(path), dest)
+            event.set()
+            return {}
+        result = z.process(self.exe, dict(path=str(self.archive), action="move", members=["go.txt"], dest=str(self.dest)),
+                           event, None, deliver, lambda message: True)
+        self.assertTrue(result["sourceRetained"])
+        self.assertEqual(["Archive left unchanged: Cancelled"], result["warnings"])
+        self.assertEqual("g", (self.dest / "go.txt").read_text())
+        self.assertEqual(before, self.archive.read_bytes())
+        self.assertFalse(list(self.base.glob(".omafile-*")))
+        self.assertFalse(list(self.dest.glob(".omafile-*")))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Omafile helper requires Linux")
+    def test_the_helper_reports_a_change_made_before_the_cancel(self):
+        handler = runpy.run_path(str(Path(z.__file__).with_name("omafile-helper")))["op_sevenzip"]
+        api = handler.__globals__
+        events = []
+        event = threading.Event()
+        self.call("create", format="zip", sources=[self.file("first.txt", "1")])
+        original = z.edit
+        def edit_then_cancel(*args):
+            original(*args)
+            event.set()
+        request = dict(id=1, path=str(self.archive), action="add", sources=[self.file("second.txt", "2")])
+        with patch.dict(api, {"sevenzip_program": lambda: self.exe, "emit": events.append}), patch.object(z, "edit", edit_then_cancel):
+            handler(request, event)
+        self.assertEqual(["done"], [e["t"] for e in events if e["t"] in ("done", "error")], events)
+        with zipfile.ZipFile(self.archive) as archive:
+            self.assertEqual(["first.txt", "second.txt"], sorted(archive.namelist()))
+
     def test_tar_dot_prefix(self):
         self.archive = self.base / "bundle.tar"
         with tarfile.open(self.archive, "w") as archive:

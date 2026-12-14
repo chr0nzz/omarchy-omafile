@@ -200,7 +200,8 @@ Item {
   function cancel(id) {
     if (!id) return
     request({ op: "cancel", target: id }, null)
-    releasePending(id)
+    var entry = _pending[id]
+    if (!entry || !entry.keepOnCancel) releasePending(id)
   }
 
   function handleHelperExit() {
