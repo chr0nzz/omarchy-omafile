@@ -560,8 +560,6 @@ def selected(rows, names, prefix, event):
     ordered = sorted(rows)
     chosen = set(roots)
     for root in roots:
-        if not rows[root]["folder"]:
-            continue
         head = root + "/"
         for i in range(bisect.bisect_left(ordered, head), len(ordered)):
             if not ordered[i].startswith(head):
