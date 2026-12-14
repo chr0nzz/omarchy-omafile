@@ -229,9 +229,9 @@ Right click a text file and choose **Edit**, or press Ctrl+E, to edit it inside 
 * Ctrl+F finds text. Enter or F3 goes to the next match and Shift+Enter or Shift+F3 to the previous one. A search in lower case ignores case.
 * Alt+Z, or the Wrap button, turns line wrapping on and off. PageUp and PageDown move a screen at a time.
 * Escape, Ctrl+W or the close button closes the editor.
-* **Auto save**, in the editor's header or under Settings, Browsing, saves a second after you stop typing and when the editor or its window closes. It is off by default, because apps that reload their config when it is saved, such as Hyprland, would apply each half typed change. If the file changed on disk, or a save fails, auto save pauses until you save by hand, so it never overwrites another app's changes.
+* **Auto save**, in the editor's header or under Settings, Browsing, saves a second after you stop typing and when the editor or its window closes. It is off by default, because apps that reload their config when it is saved, such as Hyprland, would apply each half typed change. If the file changed on disk, or a save fails, auto save pauses until you save by hand, so it never overwrites another app's changes. If the save made as the window closes fails, a desktop notification says your last changes were not saved.
 
-The file is saved exactly as you typed it, as UTF-8, keeping its Windows or Unix line endings and its byte order mark. Saving writes a new copy and swaps it in, so a crash halfway never leaves half a file, and the file keeps its permissions. A file with other hard links is written in place instead, so every name sees the change. If the file changed on disk since you opened it, saving asks whether to overwrite it or load the new version. Opening a link edits the file it points to. Files that are not UTF-8 text, that are bigger than 1 MB, that have a line over 20,000 characters, such as minified code, or that have stray carriage returns are not opened, because editing them inside the shell would be slow or would change them. Files you cannot write open read only. Omafile asks before it closes the editor with unsaved changes. Closing the window from Hyprland, or toggling the popup away with its key, closes it without asking: with auto save on, your changes are saved first, and with it off they are lost.
+The file is saved exactly as you typed it, as UTF-8, keeping its Windows or Unix line endings and its byte order mark. Saving writes a new copy and swaps it in, so a crash halfway never leaves half a file, and the file keeps its permissions. A file with other hard links, a file you do not own, or a file in a folder you cannot write to is written in place instead, so every name sees the change. Omafile reserves the space first, so a full disk leaves the old file as it was. If the file changed on disk since you opened it, saving asks whether to overwrite it or load the new version. Opening a link edits the file it points to. Files that are not UTF-8 text, that are bigger than 1 MB, that have a line over 20,000 characters, such as minified code, or that have stray carriage returns are not opened, because editing them inside the shell would be slow or would change them. Files you cannot write open read only. Omafile asks before it closes the editor with unsaved changes. Closing the window from Hyprland, or toggling the popup away with its key, closes it without asking: with auto save on, your changes are saved first, and with it off they are lost.
 
 ### Finding duplicates
 
@@ -282,7 +282,7 @@ Recent lists the files you opened most recently, newest first, from the same his
 
 Unmounted partitions are listed greyed out, and clicking one mounts it through udisks and opens it. Right click a drive to open it, mount, unmount, eject or hide it. System mounts such as `/boot` can't be unmounted from here. Hover a drive and click the eye to hide it. Hidden drives come back from Settings.
 
-Locked LUKS encrypted partitions are listed with a lock, under their LUKS label or their size, such as 2 TB Encrypted. Click one, or right click it and choose Unlock, to type its passphrase. Omafile unlocks it through udisks, mounts it and opens it. The passphrase is never stored. An internal drive can also ask for your user password, the same as mounting one does. Unmounting or ejecting an unlocked drive locks it again.
+Locked LUKS encrypted partitions are listed with a lock, under their LUKS label or their size, such as 2 TB Encrypted. Click one, or right click it and choose Unlock, to type its passphrase. Omafile unlocks it through udisks, mounts it and opens it. The passphrase is never stored. An internal drive can also ask for your user password, the same as mounting one does. Unmounting or ejecting an unlocked drive locks it again. If udisks takes longer than Omafile waits, Omafile checks the drive: when the unmount went through it still locks and powers off the drive, and otherwise the status bar says udisks may still finish, so check the drive again.
 
 ### Network drives
 
@@ -369,6 +369,8 @@ Drag files onto a folder, a sidebar place or the pane background to transfer the
 
 Omafile asks what to do. Choose with the mouse, or with the keys under [Keyboard](#when-a-file-already-exists). The question appears in the window that started the copy, waits until any dialog you have open is closed, and ignores keys for the first moment so a keystroke meant for something else cannot answer it. Undo after a copy or move acts on exactly what was made, so undoing a Keep both copy removes the new copy and leaves the original alone.
 
+A move to another drive copies each file, then removes the original only if it is still the file that was copied. A file changed or added during the move, and another drive mounted inside a folder, stay where they were and are listed in the Transfers panel. Cancelling a transfer keeps what was already done, and undo covers it.
+
 ## Keyboard
 
 Omafile follows GNOME Files conventions, so shortcuts you already know work here.
@@ -434,9 +436,9 @@ The context menu is a real focus target: arrows move through it, Enter or Space 
 | `Ctrl+I` / `Alt+Enter` | Properties |
 | `Ctrl+D` | Bookmark this folder |
 
-Inside the trash, a bar above the files shows how many items it holds and has an **Empty trash** button, which asks before deleting everything for good. The right click menu there offers **Restore**, which puts items back where they came from, and **Delete permanently** in place of Move to trash.
+Inside the trash, a bar above the files shows how many items it holds and has an **Empty trash** button, which asks before deleting everything for good. The right click menu there offers **Restore**, which puts items back where they came from, and **Delete permanently** in place of Move to trash. Restore takes items from the trash folder you are looking at. Delete permanently and Empty trash never reach into another drive mounted inside a folder. Anything they cannot remove stays, and the status bar says what.
 
-Undo covers trash, rename, move, copy and new file or folder. Undoing a trash puts the items back where they were, and undoing a copy trashes what the copy created.
+Undo covers trash, rename, move, copy and new file or folder. Undoing a trash puts the items back where they were, from the trash they went to, and undoing a copy trashes what the copy created. The status bar says when part of a step could not be undone, and that part stays on the undo list. A step that could not be undone at all stays where it was.
 
 ### Panes and tabs
 
@@ -516,7 +518,7 @@ Typing an ordinary character opens the search box with that character already ty
 | `M` / `R` | Merge or replace, when the name is a folder on both sides |
 | `Escape` | Skip this one, or cancel the job when asked about folders |
 
-The first time a folder lands on a folder of the same name, Omafile asks once for the whole job. **Merge** adds to the existing folder and asks about any file that clashes. A move takes merged items out of the source, and leaves anything you skip where it was. **Replace** deletes the existing folder first, after asking again. **For all** never replaces a folder with a file without asking.
+The first time a folder lands on a folder of the same name, Omafile asks once for the whole job. **Merge** adds to the existing folder, keeps its permissions and times, and asks about any file that clashes. A move takes merged items out of the source, and leaves anything you skip where it was. **Replace** deletes the existing folder first, after asking again, and stops at another drive mounted inside it. **For all** chosen on a file never replaces a folder: each folder is asked about. Chosen on a folder, it replaces later folders too. If what is at the destination changes while Omafile asks, it asks again.
 
 Escape skips the file.
 
