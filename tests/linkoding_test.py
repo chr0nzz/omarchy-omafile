@@ -239,6 +239,8 @@ class Linkoding(unittest.TestCase):
     def test_worker_accepts_job_as_json_on_stdin(self):
         runtimes = [runtime for stem in ("bun", "node") if (runtime := shutil.which(stem + (".exe" if os.name == "nt" else "")))
                     and Path(runtime).suffix.lower() not in (".cmd", ".bat")]
+        required = os.environ.get("OMAFILE_WORKER_RUNTIMES", "").split()
+        self.assertEqual([stem for stem in required if not shutil.which(stem)], [], "runtimes this run requires")
         if not runtimes:
             self.skipTest("Bun or Node.js required")
         with tempfile.TemporaryDirectory() as directory:
