@@ -24,7 +24,7 @@ Column {
   readonly property real labelWidth: Style.space(100)
   readonly property color fg: Color.popups.text
   readonly property color dim: Util.alpha(Color.popups.text, 0.55)
-  readonly property bool isLink: info ? info.kind === "l" : false
+  readonly property bool isLink: info ? (Number(info.mode) & 61440) === 40960 : false
   readonly property bool isRoot: identity ? identity.root === true : false
   readonly property bool isOwner: info && identity ? info.uid === identity.uid : false
   readonly property bool held: info !== null && !info.error && !!info.pin

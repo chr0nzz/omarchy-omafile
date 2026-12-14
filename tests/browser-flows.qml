@@ -3419,6 +3419,40 @@ ShellRoot {
         browser.closeDialog()
       }
 
+      function test_9zk_everyKindOfLinkIsTreatedAsALink() {
+        waitRows()
+        mock.identityInfo = { uid: 1000, user: "me", groups: ["me", "wheel"], root: false,
+          allUsers: ["daemon", "me", "root"], allGroups: ["me", "nogroup", "users", "wheel"] }
+        var kinds = ["L", "b", "o"]
+        for (var k = 0; k < kinds.length; k++) {
+          mock.statItems = { "/tmp/alpha.yml": { kind: kinds[k], size: 0, mtime: 300, atime: 300, ctime: 300,
+            mode: 41471, uid: 1000, gid: 1000, owner: "me", group: "me" } }
+          mock.calls = []
+          browser.propsIdentity = null
+          pane().setCursor(0, false, false)
+          browser.showProperties(pane().cursorEntry())
+          tryVerify(function () { return browser.propsInfo !== null && browser.propsIdentity !== null }, 3000)
+          wait(200)
+          mouseClick(findChild(browser, "securityTab"))
+          wait(200)
+          compare(findChild(browser, "permNote").text, "Open the link target to change its permissions", kinds[k])
+          verify(findChild(browser, "ownerNote").visible, kinds[k])
+          verify(!findChild(browser, "ownerChangeButton").visible, kinds[k])
+          verify(!findChild(browser, "groupChangeButton").visible, kinds[k])
+          verify(!findChild(browser, "inheritButton").visible, kinds[k])
+          var boxes = []
+          var collect = function (item) {
+            if (item.objectName === "permBox") boxes.push(item)
+            for (var i = 0; i < item.children.length; i++) collect(item.children[i])
+          }
+          collect(findChild(browser, "dialogCard"))
+          mouseClick(boxes[0])
+          wait(100)
+          compare(findChild(browser, "modeText").text.indexOf("0777"), 0, "the bits of a link cannot be edited")
+          browser.closeDialog()
+        }
+      }
+
       function test_8b_pickSaveNamesStayInTheFolder() {
         mock.calls = []
         browser.pickerRequest = { mode: "save", result: "/run/u.json", currentFolder: "/tmp", currentName: "x.txt" }
