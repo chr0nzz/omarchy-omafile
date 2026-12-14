@@ -21,8 +21,10 @@ QtObject {
   function clearTransfer(id) { record("clearTransfer", [id]); transfers = transfers.filter(function (t) { return t.id !== id }) }
   property var duResult: ({ bytes: 4096, files: 1, dirs: 0 })
 
+  property bool holdUsage: false
   function diskUsage(path, onUpdate, onDone) {
     record("du", [path])
+    if (holdUsage) return 41
     if (onUpdate) onUpdate(duResult)
     if (onDone) onDone({})
     return 0

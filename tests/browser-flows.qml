@@ -9,6 +9,10 @@ ShellRoot {
   id: harness
   property bool passed: false
   Mocks.MockService { id: mock }
+  Component {
+    id: spareBrowser
+    Plugin.Browser { service: mock }
+  }
   FloatingWindow {
     id: window
     visible: true
@@ -3719,6 +3723,44 @@ ShellRoot {
           mock.modeResult = ({})
           browser.closeDialog()
         }
+      }
+
+      function test_9zp_leavingPropertiesLetsGoOfWhatItHeld() {
+        waitRows()
+        mock.statItems = {
+          "/tmp/docs": { kind: "d", size: 0, mtime: 200, atime: 200, ctime: 200,
+            mode: 16877, uid: 1000, gid: 1000, owner: "me", group: "me" }
+        }
+        var docs = Model.decodeEntry(["docs", "d", 0, 200, 493, null], "/tmp")
+        mock.holdUsage = true
+        mock.calls = []
+        browser.showProperties(docs)
+        tryVerify(function () { return browser.propsInfo !== null }, 3000)
+        var held = browser.propsInfo.pin
+        compare(browser.propsDuId, 41, "the folder is being measured")
+        browser.showDialog("settings", "Settings", "", null)
+        compare(browser.dialogMode, "settings")
+        var cancelled = mock.called("cancel")
+        verify(cancelled !== null && cancelled.args[0] === 41, "another dialog stops the measuring")
+        var released = mock.called("unpin")
+        verify(released !== null && released.args[0] === held, "and lets go of the held item")
+        browser.closeDialog()
+
+        var other = spareBrowser.createObject(window.contentItem, { width: 600, height: 400 })
+        verify(other !== null)
+        mock.calls = []
+        other.showProperties(docs)
+        tryVerify(function () { return other.propsInfo !== null }, 3000)
+        held = other.propsInfo.pin
+        compare(other.propsDuId, 41)
+        other.destroy()
+        wait(100)
+        verify(mock.calls.some(function (c) { return c.name === "cancel" && c.args[0] === 41 }),
+          "a closing window stops the measuring")
+        verify(mock.calls.some(function (c) { return c.name === "unpin" && c.args[0] === held }),
+          "and lets go of the held item")
+        mock.holdUsage = false
+        browser.closeDialog()
       }
 
       function test_8b_pickSaveNamesStayInTheFolder() {

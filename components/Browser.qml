@@ -471,6 +471,13 @@ Item {
   Component.onDestruction: {
     if (sevenProbe && service) service.cancel(sevenProbe)
     if (pickerRequest) answerPick({ ok: false })
+    stopUsageScan()
+    releasePropsPin()
+  }
+
+  onDialogModeChanged: if (dialogMode !== "properties") {
+    stopUsageScan()
+    releasePropsPin()
   }
 
   function answerPick(result) {
@@ -728,10 +735,6 @@ Item {
   }
   function closeDialog() {
     if (propsApplying) return
-    if (dialogMode === "properties") {
-      stopUsageScan()
-      releasePropsPin()
-    }
     if (dialogMode === "unlock") forgetUnlock()
     dialogMode = ""
     dialogPayload = null
