@@ -113,6 +113,25 @@ class PathSafetyTests(unittest.TestCase):
         self.assertFalse((private / "new").exists())
         self.assertNotEqual(stat.S_IMODE(os.stat(private / "keep.txt").st_mode), 0o777)
 
+    def test_a_link_on_a_network_share_is_not_followed_for_new_links_or_pasted_images(self):
+        private, share = self.share_with_link()
+        with self.untrusted_links(), Capture(self.helper) as cap, \
+                patch.object(self.helper, "wl_paste", return_value=b"\x89PNG fake"):
+            self.helper.op_symlink({"id": 1, "target": "/etc/hostname", "path": str(share / "docs" / "link")})
+            self.helper.op_clipimage({"id": 2, "dest": str(share / "docs"), "type": "image/png"})
+        self.assertEqual(cap.errors, ["ELOOP", "ELOOP"])
+        self.assertEqual(sorted(os.listdir(private)), ["keep.txt"])
+
+    def test_new_links_and_pasted_images_land_through_a_trusted_link(self):
+        private, share = self.share_with_link()
+        with Capture(self.helper) as cap, patch.object(self.helper, "wl_paste", return_value=b"\x89PNG fake"):
+            self.helper.op_symlink({"id": 1, "target": "keep.txt", "path": str(share / "docs" / "link")})
+            self.helper.op_clipimage({"id": 2, "dest": str(share / "docs"), "type": "image/png"})
+            self.helper.op_clipimage({"id": 3, "dest": str(share / "docs"), "type": "image/png"})
+        self.assertEqual(cap.errors, [])
+        self.assertEqual(os.readlink(private / "link"), "keep.txt")
+        self.assertEqual(sorted(os.listdir(private)), ["Pasted image 2.png", "Pasted image.png", "keep.txt", "link"])
+
     def test_an_item_held_before_its_link_turned_untrusted_is_not_changed(self):
         private, share = self.share_with_link()
         target = str(share / "docs" / "keep.txt")

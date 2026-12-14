@@ -2536,7 +2536,11 @@ def op_symlink(req):
         send_error(req_id, "EINVAL", "target and path required")
         return
     try:
-        os.symlink(to_bytes(target), to_bytes(path))
+        pfd, name = open_parent_safely(to_bytes(path))
+        try:
+            os.symlink(to_bytes(target), name, dir_fd=pfd)
+        finally:
+            os.close(pfd)
         send_done(req_id, path=path)
     except OSError as e:
         send_error(req_id, errno_code(e), e.strerror or str(e), path)
@@ -4272,13 +4276,15 @@ def clip_types():
         return None
     return listed.decode("utf-8", "replace").split()
 
-def unique_child(dest, stem, ext):
-    candidate = os.path.join(dest, "%s.%s" % (stem, ext))
-    n = 2
-    while os.path.lexists(candidate):
-        candidate = os.path.join(dest, "%s %d.%s" % (stem, n, ext))
-        n += 1
-    return candidate
+def create_unique_at(dir_fd, stem, ext):
+    n = 1
+    while True:
+        name = "%s.%s" % (stem, ext) if n == 1 else "%s %d.%s" % (stem, n, ext)
+        try:
+            fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644, dir_fd=dir_fd)
+            return fd, name
+        except FileExistsError:
+            n += 1
 
 def op_clipimage(req):
     req_id = req["id"]
@@ -4287,21 +4293,36 @@ def op_clipimage(req):
     if not isinstance(dest, str) or mime not in CLIP_IMAGE_EXT:
         send_error(req_id, "EINVAL", "dest and an image type are required")
         return
-    if not os.path.isdir(to_bytes(dest)):
-        send_error(req_id, "ENOTDIR", "dest is not a directory", dest)
-        return
-    data = wl_paste(["--type", mime], limit=256 * 1024 * 1024)
-    if not data:
-        send_error(req_id, "ENOENT", "the clipboard has no image")
-        return
-    target = unique_child(dest, "Pasted image", CLIP_IMAGE_EXT[mime])
     try:
-        fd = os.open(to_bytes(target), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
+        dest_fd = open_dir_safely(to_bytes(dest))
     except OSError as e:
-        send_error(req_id, errno_code(e), e.strerror or str(e), target)
+        send_error(req_id, errno_code(e), e.strerror or str(e), dest)
         return
+    try:
+        data = wl_paste(["--type", mime], limit=256 * 1024 * 1024)
+        if not data:
+            send_error(req_id, "ENOENT", "the clipboard has no image")
+            return
+        target = dest
+        try:
+            fd, name = create_unique_at(dest_fd, "Pasted image", CLIP_IMAGE_EXT[mime])
+            target = os.path.join(dest, name)
+            written = False
+            try:
+                write_all(fd, data)
+                written = True
+            finally:
+                os.close(fd)
+                if not written:
+                    try:
+                        os.unlink(name, dir_fd=dest_fd)
+                    except OSError:
+                        pass
+        except OSError as e:
+            send_error(req_id, errno_code(e), e.strerror or str(e), target)
+            return
+    finally:
+        os.close(dest_fd)
     emit({"id": req_id, "t": "clipimage", "path": target})
     send_done(req_id)
 
