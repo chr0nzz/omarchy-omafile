@@ -181,6 +181,49 @@ class ArchiveWorkflow(unittest.TestCase):
         self.assertEqual((self.dest / "deep" / "plain.txt").read_text(encoding="utf-8"), "plain")
         self.assertEqual(["plain.txt"], sorted(p.name for p in (self.dest / "deep").iterdir()))
 
+    def test_a_question_mark_in_the_archive_name_is_not_a_wildcard(self):
+        self.archive = self.base / "a?b.zip"
+        with zipfile.ZipFile(self.archive, "w") as archive:
+            archive.writestr("inside-q.txt", "q")
+        with zipfile.ZipFile(self.base / "axb.zip", "w") as archive:
+            archive.writestr("inside-x.txt", "x")
+        result = self.call("list")
+        self.assertEqual(["inside-q.txt"], [r["path"] for r in result["rows"]])
+        self.assertNotIn("warnings", result)
+        self.assertTrue(self.call("identify")["readable"])
+
+    def test_a_star_in_the_destination_path_keeps_files_inside_it(self):
+        self.call("create", format="zip", sources=[self.file("s.txt", "s")])
+        parent = self.base / "st*r"
+        self.dest = parent / "dest"
+        self.dest.mkdir(parents=True)
+        self.call("extract", dest=str(self.dest))
+        self.assertEqual(["s.txt"], os.listdir(self.dest))
+        self.assertEqual(["dest"], os.listdir(parent))
+        self.assertEqual(["dest", "s.txt", "sample.zip", "st*r"], sorted(os.listdir(self.base)))
+
+    def test_members_with_a_leading_or_trailing_space_extract_and_move(self):
+        folder = self.base / "edges"
+        folder.mkdir()
+        for name in (" lead", "trail ", "plain"):
+            (folder / name).write_text(name, encoding="utf-8")
+        self.call("create", format="7z", sources=[str(folder / n) for n in (" lead", "trail ", "plain")])
+        self.call("extract", members=[" lead"], dest=str(self.dest))
+        self.assertEqual(" lead", (self.dest / " lead").read_text(encoding="utf-8"))
+        moved = self.base / "moved"
+        moved.mkdir()
+        result = self.call("move", members=["trail "], dest=str(moved))
+        self.assertNotIn("sourceRetained", result)
+        self.assertEqual("trail ", (moved / "trail ").read_text(encoding="utf-8"))
+        self.assertEqual({" lead", "plain"}, {r["path"] for r in self.call("list")["rows"]})
+        self.assertEqual([], self.prompts)
+
+    def test_a_name_with_a_line_break_is_refused_with_the_reason(self):
+        odd = self.file("a\nb", "odd")
+        with self.assertRaisesRegex(z.ArchiveError, "line break"):
+            self.call("create", format="zip", sources=[odd])
+        self.assertFalse(self.archive.exists())
+
     def test_links_and_special_files_inside_a_walked_folder_are_skipped(self):
         (self.base / "outside").mkdir()
         (self.base / "outside" / "key.txt").write_text("private", encoding="utf-8")

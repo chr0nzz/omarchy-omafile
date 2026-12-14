@@ -23,12 +23,15 @@ class ArchiveError(ValueError):
 def member(name):
     if os.sep == "\\":
         name = name.replace("\\", "/")
-    if (not name or len(name) > 4096 or name.count("/") > 512 or (os.sep == "\\" and "\\" in name)
-            or re.match(r"^[A-Za-z]:", name)
-            or any(ord(c) < 32 or ord(c) == 127 for c in name)
-            or any(p in ("", ".", "..") for p in name.split("/"))):
-        raise ArchiveError("Cannot safely address archive member: %r" % name)
-    return name
+    if any(ord(c) < 32 or ord(c) == 127 for c in name):
+        reason = "it has a line break or control character"
+    elif not name or len(name) > 4096 or name.count("/") > 512:
+        reason = "it is empty, longer than 4096 characters or deeper than 512 folders"
+    elif (os.sep == "\\" and "\\" in name) or re.match(r"^[A-Za-z]:", name) or any(p in ("", ".", "..") for p in name.split("/")):
+        reason = "it has an empty, . or .. part or a drive letter"
+    else:
+        return name
+    raise ArchiveError("Cannot safely address archive member %r: %s" % (name, reason))
 
 
 def stamp(path):
@@ -364,7 +367,7 @@ def listing(exe, path, event, password="", large=False, warn=None):
             return False
         notices[message] = True
         return True
-    run(exe, ["l", "-slt", "-sccUTF-8", "--", str(path)], event, password=password, consume=read, recover=recover)
+    run(exe, ["l", "-slt", "-spd", "-sccUTF-8", "--", str(path)], event, password=password, consume=read, recover=recover)
     if warn:
         for message in notices:
             warn(message)
@@ -502,7 +505,7 @@ def unpack(exe, source, rows, names, root, event, threads, password, warn=None):
     if subset:
         for name in names:
             expected.update(parents(name))
-    args = ["x", "-y", "-aos", "-bb0", "-bso0", "-bsp0", "-spd", "-ssc", "-sccUTF-8", "-scsUTF-8", threads, "-o" + str(root), str(source)]
+    args = ["x", "-y", "-aos", "-bb0", "-bso0", "-bsp0", "-spd", "-ssc", "-sccUTF-8", "-scsUTF-8", threads, "-o" + root.name, str(source)]
     if subset:
         selectors = root.with_suffix(".members")
         chosen_dirs = {n for n in names if rows[n]["folder"] and not rows[n].get("implicit") and "stored" not in rows[n]} if not filtered else set()
@@ -511,14 +514,14 @@ def unpack(exe, source, rows, names, root, event, threads, password, warn=None):
                 if rows[name].get("implicit") or (filtered and rows[name]["folder"]):
                     continue
                 if "stored" in rows[name] or not any(p in chosen_dirs for p in parents(name)):
-                    f.write(rows[name].get("stored", name) + "\n")
-        args.append("@" + str(selectors))
+                    f.write(list_line(rows[name].get("stored", name)))
+        args.append("@" + selectors.name)
     if skipped:
         exclude = root.with_suffix(".excluded")
         with exclude.open("x", encoding="utf-8", newline="\n") as f:
             for name in sorted(skipped):
-                f.write(rows[name].get("stored", name) + "\n")
-        args.append("-x@" + str(exclude))
+                f.write(list_line(rows[name].get("stored", name)))
+        args.append("-x@" + exclude.name)
     failed = set()
     diagnostics = {}
     unknown = False
@@ -554,7 +557,7 @@ def unpack(exe, source, rows, names, root, event, threads, password, warn=None):
             warn(message)
         return True
     if not filtered or selectors.stat().st_size:
-        run(exe, args, event, password=password, recover=recover, diagnostic=diagnostic)
+        run(exe, args, event, cwd=root.parent, password=password, recover=recover, diagnostic=diagnostic)
     extracted = set()
     def inspect(folder, prefix):
         with os.scandir(folder) as entries:
@@ -611,6 +614,10 @@ def intact(path, size, row, event):
     return "%08X" % value == crc.upper()
 
 
+def list_line(name):
+    return '"' + name + '"\n'
+
+
 def sample_names(names):
     first = sorted(names)[:8]
     return ", ".join(first) + (" (+%d more)" % (len(names) - len(first)) if len(names) > len(first) else "")
@@ -660,7 +667,7 @@ def compress_tar(exe, stage, output, inner_name, codec, req, event):
     with os.fdopen(read_fd, "rb") as source:
         producer.start()
         try:
-            run(exe, ["a", "-sae", "-si" + inner_name, *options, "-w" + str(output.parent), "--", str(output)],
+            run(exe, ["a", "-sae", "-si" + inner_name, *options, "-w" + str(output.parent), "-spd", "--", str(output)],
                 event, stdin=source)
         finally:
             source.close()
@@ -673,7 +680,7 @@ def remove_members(exe, working, names, event, rows):
     if not names:
         return
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=working.parent, delete=False) as f:
-        f.writelines(rows[n].get("stored", member(n)) + "\n" for n in names)
+        f.writelines(list_line(rows[n].get("stored", member(n))) for n in names)
     run(exe, ["d", "-w" + str(working.parent), "-spd", "-ssc", "-scsUTF-8", str(working), "@" + f.name], event)
 
 
@@ -777,7 +784,7 @@ def process_at(exe, req, event, conflict, deliver, warn, original, layer=None, p
     if action == "identify":
         stamp(path)
         try:
-            recognized = run(exe, ["l","-slt","-sccUTF-8","--",str(path)], event, header_only=True, limit=1<<20)
+            recognized = run(exe, ["l","-slt","-spd","-sccUTF-8","--",str(path)], event, header_only=True, limit=1<<20)
         except ArchiveError:
             checked(event)
             return dict(readable=False)
