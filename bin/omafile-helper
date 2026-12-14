@@ -4145,7 +4145,7 @@ def op_linkoder(req, event):
         try:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise ValueError("Select a regular file")
-            code, url, note = linkoding.encode(req, trusted_env(), linkoding.trusted_runtime(), fd, event)
+            code, url, note = linkoding.encode(req, trusted_env(), linkoding.trusted_runtime(trusted_program), fd, event)
         finally:
             os.close(fd)
         linkoding.check_cancelled(event)

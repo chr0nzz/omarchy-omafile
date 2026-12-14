@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"bin"))
 import linkoding as link
@@ -76,6 +77,51 @@ class Linkoding(unittest.TestCase):
             link.dispatch("safe", 3, attempt)
         self.assertEqual(attempt.call_count, 1)
 
+    def request(self, directory, name="notes.md"):
+        return dict(path=str(Path(directory) / name), mode="safe", variant="v3",
+                    linkBase="example.com/ln/", makeBase="example.com/mk/")
+
+    def test_runtime_prefers_trusted_programs(self):
+        self.assertEqual(link.trusted_runtime(lambda name: "/usr/bin/" + name), "/usr/bin/bun")
+        def node_only(name):
+            if name != "node":
+                raise FileNotFoundError(name)
+            return "/usr/local/bin/node"
+        self.assertEqual(link.trusted_runtime(node_only), "/usr/local/bin/node")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "POSIX permissions required")
+    def test_runtime_falls_back_to_the_path_entry_itself_so_shims_work(self):
+        def missing(name):
+            raise FileNotFoundError(name)
+        with tempfile.TemporaryDirectory(dir=Path.home()) as directory:
+            root = Path(directory)
+            root.chmod(0o700)
+            shims, tools, open_dir = root / "shims", root / "tools", root / "open"
+            for folder in (shims, tools, open_dir):
+                folder.mkdir(mode=0o700)
+            node = shutil.which("node", path=os.defpath + os.pathsep + os.environ.get("PATH", ""))
+            multicall = tools / "multicall"
+            multicall.write_text('#!/bin/sh\ncase "${0##*/}" in node) exec "%s" "$@";; esac\nexit 9\n' % node)
+            multicall.chmod(0o755)
+            (shims / "node").symlink_to(multicall)
+            (open_dir / "bun").symlink_to(multicall)
+            open_dir.chmod(0o777)
+            with patch.dict(os.environ, {"PATH": os.pathsep.join(["relative", str(open_dir), str(shims)])}):
+                runtime = link.trusted_runtime(missing)
+            self.assertEqual(runtime, str(shims / "node"))
+            with patch.dict(os.environ, {"PATH": os.pathsep.join(["relative", str(open_dir)])}):
+                with self.assertRaisesRegex(ValueError, "Install Bun or Node.js"):
+                    link.trusted_runtime(missing)
+            open_dir.chmod(0o700)
+            if not node:
+                self.skipTest("Node.js required to run through the shim")
+            source = root / "notes.md"
+            source.write_text("# Notes")
+            with source.open("rb") as opened:
+                code, url, note = link.encode(dict(self.request(root), mode="make"), {"PATH": "/usr/bin:/bin"},
+                                              runtime, opened.fileno(), threading.Event())
+            self.assertTrue(code.startswith("#share:"))
+
     def test_worker_accepts_job_as_json_on_stdin(self):
         runtimes = [runtime for stem in ("bun", "node") if (runtime := shutil.which(stem + (".exe" if os.name == "nt" else "")))
                     and Path(runtime).suffix.lower() not in (".cmd", ".bat")]
@@ -93,8 +139,13 @@ class Linkoding(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux file descriptors required")
     def test_worker_reads_selected_inode_and_keeps_original_display_name(self):
+        def system(name):
+            found = shutil.which(name, path="/usr/bin:/bin:/usr/local/bin")
+            if not found:
+                raise FileNotFoundError(name)
+            return found
         try:
-            runtime = link.trusted_runtime()
+            runtime = link.trusted_runtime(system)
         except ValueError as e:
             self.skipTest(str(e))
         with tempfile.TemporaryDirectory() as directory:

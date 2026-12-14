@@ -68,7 +68,12 @@ def check_cancelled(event):
         raise InterruptedError("Link encoding cancelled")
 
 
-def trusted_runtime():
+def trusted_runtime(trusted):
+    for name in ("bun", "node"):
+        try:
+            return trusted(name)
+        except OSError:
+            continue
     owners = {0, os.geteuid()}
     def resolve(path, hops=0):
         if hops > 40 or not path.is_absolute() or ".." in path.parts:
@@ -85,15 +90,15 @@ def trusted_runtime():
             if info.st_mode & 0o022:
                 return None
         return current if current.is_file() and os.access(current, os.X_OK) else None
-    for name in ("bun", "node"):
-        for folder in os.get_exec_path():
+    for folder in os.get_exec_path():
+        for name in ("bun", "node"):
+            entry = Path(folder) / name
             try:
-                executable = resolve(Path(folder) / name)
-                if executable:
-                    return str(executable)
+                if resolve(entry):
+                    return str(entry)
             except OSError:
                 continue
-    raise ValueError("Install Bun or Node.js 18+ to use Linkoder")
+    raise ValueError("Install Bun or Node.js to use Linkoder")
 
 
 def encode(req, env, runtime, fd, event):
