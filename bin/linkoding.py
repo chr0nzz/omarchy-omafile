@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 WORKER = Path(__file__).resolve().parent / "linkoding" / "worker.cjs"
 SLOTS = threading.BoundedSemaphore(12)
 CAP = 1_000_000
+LIMIT = 15
 OVERSIZE = "!oversize"
 
 
@@ -26,27 +27,40 @@ def base(value, default=""):
     return url + "/"
 
 
+def oversize(code):
+    return code == OVERSIZE or len(code.encode("utf-8")) > CAP
+
+
 def dispatch(mode, version, attempt):
-    if mode == "make":
-        code = attempt({"make": True})
-    else:
-        primary = {mode: True, "version": version}
-        try:
-            code = attempt(primary)
-        except InterruptedError:
-            raise
-        except subprocess.TimeoutExpired:
-            code = attempt({"version": 4})
-        except (OSError, RuntimeError):
-            code = attempt(primary)
+    note = ""
+    try:
+        if mode == "make":
+            code = attempt({"make": True})
         else:
-            if code == OVERSIZE or len(code.encode("utf-8")) > CAP:
-                code = attempt({mode: True, "version": 3, "b64Src": True})
-    if code == OVERSIZE or len(code.encode("utf-8")) > CAP:
+            primary = {mode: True, "version": version}
+            try:
+                code = attempt(primary)
+            except InterruptedError:
+                raise
+            except subprocess.TimeoutExpired:
+                if version == 4:
+                    raise
+                code = attempt(dict(primary, version=4))
+                note = "v%d took too long, so v4 was used" % version
+            except (OSError, RuntimeError):
+                code = attempt(primary)
+            else:
+                if oversize(code):
+                    code = attempt(dict(primary, version=3, b64Src=True))
+                    note = "v%d was too long, so %s was used" % (
+                        version, "a Make link" if code.startswith("#share:") else "v3 base64")
+    except subprocess.TimeoutExpired:
+        raise ValueError("Encoding took longer than %d seconds" % LIMIT) from None
+    if oversize(code):
         raise ValueError("Encoded link exceeds 1,000,000 bytes")
     if not code.startswith("#") or "\n" in code:
         raise ValueError("Encoder did not return a fragment")
-    return code
+    return code, note
 
 
 def check_cancelled(event):
@@ -93,14 +107,14 @@ def encode(req, env, runtime, fd, event):
         job = dict(flags, path="/proc/self/fd/%d" % fd, name=os.path.basename(req["path"]), makeBase=make)
         with subprocess.Popen([runtime, str(WORKER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, cwd=WORKER.parent, env=env, pass_fds=(fd,)) as proc:
-            deadline = time.monotonic() + 15
+            deadline = time.monotonic() + LIMIT
             data = json.dumps(job).encode("ascii")
             try:
                 while True:
                     check_cancelled(event)
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
-                        raise subprocess.TimeoutExpired(proc.args, 15)
+                        raise subprocess.TimeoutExpired(proc.args, LIMIT)
                     try:
                         output, err = proc.communicate(data, timeout=min(remaining, 0.25))
                         break
@@ -112,16 +126,16 @@ def encode(req, env, runtime, fd, event):
             if proc.returncode:
                 raise RuntimeError(err.decode("utf-8", "replace").strip()[:1000] or "Encoder failed")
             return output.decode("utf-8").rstrip("\n")
-    deadline = time.monotonic() + 15
+    deadline = time.monotonic() + LIMIT
     while not SLOTS.acquire(timeout=0.25):
         check_cancelled(event)
         if time.monotonic() >= deadline:
             raise ValueError("All Linkoding workers are busy; try again")
     try:
-        code = dispatch(mode, int(variant[1]), attempt)
+        code, note = dispatch(mode, int(variant[1]), attempt)
     finally:
         SLOTS.release()
-    return code, (make if code.startswith("#share:") else link) + code
+    return code, (make if code.startswith("#share:") else link) + code, note
 
 
 def deliver(code, url, fragment, copy):

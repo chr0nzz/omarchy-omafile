@@ -65,6 +65,15 @@ TestCase {
     reply.onDone({id: 41, copied: "url"})
     compare(statusText, "Copied full link for file.md"); compare(opened.length, 1)
   }
+  function test_codec_change_is_reported() {
+    enabledSetting = true
+    tool.launch(1, false)
+    reply.onDone({id: 41, url: "https://example.org/#x", note: "v3 took too long, so v4 was used"})
+    compare(statusText, "Opened link for file.md (v3 took too long, so v4 was used)")
+    tool.launch(1, true)
+    reply.onDone({id: 41, copied: "fragment", note: "v3 was too long, so v3 base64 was used"})
+    compare(statusText, "Copied fragment for file.md (v3 was too long, so v3 base64 was used)")
+  }
   function test_unavailable_launcher() {
     enabledSetting = true
     launcherError = "Application unavailable"

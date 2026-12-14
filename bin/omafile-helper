@@ -4145,11 +4145,11 @@ def op_linkoder(req, event):
         try:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise ValueError("Select a regular file")
-            code, url = linkoding.encode(req, trusted_env(), linkoding.trusted_runtime(), fd, event)
+            code, url, note = linkoding.encode(req, trusted_env(), linkoding.trusted_runtime(), fd, event)
         finally:
             os.close(fd)
         linkoding.check_cancelled(event)
-        send_done(req["id"], **linkoding.deliver(code, url, req.get("fragment") is True, copy))
+        send_done(req["id"], note=note, **linkoding.deliver(code, url, req.get("fragment") is True, copy))
     except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as e:
         send_error(req["id"], "ECANCELED" if event.is_set() else "ELNKR", str(e), path)
 

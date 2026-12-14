@@ -22,4 +22,4 @@ if (( status != 0 )) || ! grep -q 'OMAFILE_LINKODER_PASSED' "$stage/output.log" 
   cat "$stage/output.log"
   exit 1
 fi
-printf 'Linkoder modes, fragment copy, whole-link copy, unavailable launcher and cancel: passed\n'
+printf 'Linkoder modes, fragment copy, whole-link copy, codec notes, unavailable launcher and cancel: passed\n'

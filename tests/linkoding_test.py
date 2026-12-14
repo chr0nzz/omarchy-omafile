@@ -13,7 +13,7 @@ import linkoding as link
 
 
 class Linkoding(unittest.TestCase):
-    def ladder(self, mode, answers):
+    def ladder(self, mode, answers, version=2):
         calls = []
         def attempt(flags):
             calls.append(flags)
@@ -21,22 +21,34 @@ class Linkoding(unittest.TestCase):
             if isinstance(result, Exception):
                 raise result
             return result
-        result = link.dispatch(mode, 2, attempt)
+        result = link.dispatch(mode, version, attempt)
         self.assertFalse(answers)
         return result, calls
 
     def test_ladders(self):
-        self.assertEqual(self.ladder("rich",[link.OVERSIZE,"#r:abc"])[1],
-                         [{"rich":True,"version":2},{"rich":True,"version":3,"b64Src":True}])
-        self.assertEqual(self.ladder("safe",[subprocess.TimeoutExpired("encode",15),"#abc"])[1],
-                         [{"safe":True,"version":2},{"version":4}])
-        self.assertEqual(self.ladder("rich",[RuntimeError(),"#abc"])[1],
-                         [{"rich":True,"version":2}]*2)
-        self.assertEqual(self.ladder("make",["#share:abc"])[1],[{"make":True}])
+        self.assertEqual(self.ladder("rich",[link.OVERSIZE,"#r:abc"]),
+                         (("#r:abc", "v2 was too long, so v3 base64 was used"),
+                          [{"rich":True,"version":2},{"rich":True,"version":3,"b64Src":True}]))
+        self.assertEqual(self.ladder("safe",[link.OVERSIZE,"#share:abc"])[0],
+                         ("#share:abc", "v2 was too long, so a Make link was used"))
+        self.assertEqual(self.ladder("rich",[RuntimeError(),"#abc"]),
+                         (("#abc", ""), [{"rich":True,"version":2}]*2))
+        self.assertEqual(self.ladder("make",["#share:abc"]), (("#share:abc", ""), [{"make":True}]))
         with self.assertRaises(ValueError):
             self.ladder("safe",[link.OVERSIZE,link.OVERSIZE])
         with self.assertRaises(ValueError):
             self.ladder("make",[link.OVERSIZE])
+
+    def test_a_timed_out_safe_link_stays_safe_and_says_the_codec_changed(self):
+        result, calls = self.ladder("safe",[subprocess.TimeoutExpired("encode",15),"#abc"])
+        self.assertEqual(calls, [{"safe":True,"version":2},{"safe":True,"version":4}])
+        self.assertEqual(result, ("#abc", "v2 took too long, so v4 was used"))
+        result, calls = self.ladder("rich",[subprocess.TimeoutExpired("encode",15),"#r:abc"], version=3)
+        self.assertEqual(calls, [{"rich":True,"version":3},{"rich":True,"version":4}])
+        with self.assertRaisesRegex(ValueError, "took longer than 15 seconds"):
+            self.ladder("safe",[subprocess.TimeoutExpired("encode",15)], version=4)
+        with self.assertRaisesRegex(ValueError, "took longer than 15 seconds"):
+            self.ladder("safe",[subprocess.TimeoutExpired("encode",15)]*2)
 
     def test_bases(self):
         for value in ["mk.example.org/make","mk.example.org/make/", "https://mk.example.org/make///"]:
@@ -93,9 +105,10 @@ class Linkoding(unittest.TestCase):
             with source.open("rb") as opened:
                 source.rename(source.with_suffix(".old"))
                 source.write_bytes(b"Different file")
-                code, url = link.encode(req, env, runtime, opened.fileno(), threading.Event())
+                code, url, _ = link.encode(req, env, runtime, opened.fileno(), threading.Event())
             with source.open("rb") as replacement:
-                other, _ = link.encode(req, env, runtime, replacement.fileno(), threading.Event())
+                other, _, _ = link.encode(req, env, runtime, replacement.fileno(), threading.Event())
             self.assertTrue(code.startswith("#share:"))
             self.assertEqual(url, "https://example.com/mk/" + code)
             self.assertNotEqual(other, code)
+
