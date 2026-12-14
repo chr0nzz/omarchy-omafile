@@ -108,6 +108,7 @@ QtObject {
     })
     return 0
   }
+  function reportUnsavedEdit(name, m) { record("reportUnsavedEdit", [name, m ? m.code : ""]) }
   property var duplicateResult: null
   function findDuplicates(root, path, hidden, onProgress, onDone, onError) {
     record("findDuplicates", [root, path, hidden])

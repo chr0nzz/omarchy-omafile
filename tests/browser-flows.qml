@@ -2220,6 +2220,34 @@ ShellRoot {
         mock.textFiles = ({})
       }
 
+      Component {
+        id: lonelyEditor
+        Plugin.TextEditorView { }
+      }
+
+      function test_9kd_autoSaveOnCloseReportsAFailedSave() {
+        waitRows()
+        mock.updateSetting("editorAutoSave", true)
+        mock.textFiles = { "/tmp/late.txt": { text: "one\n" } }
+        var view = lonelyEditor.createObject(window.contentItem, { service: mock, autoSaveDelay: 600000 })
+        view.openFile("/tmp/late.txt", "late.txt")
+        tryCompare(view, "loading", false)
+        var area = findChild(view, "textEditorText")
+        tryCompare(area, "activeFocus", true)
+        keyClick(Qt.Key_A)
+        verify(view.dirty)
+        mock.writeResult = { code: "ECONFLICT", message: "changed" }
+        mock.calls = []
+        view.destroy()
+        tryVerify(function () { return mock.called("reportUnsavedEdit") !== null }, 3000)
+        compare(mock.called("writeText").args[1], "aone\n")
+        compare(mock.called("reportUnsavedEdit").args, ["late.txt", "ECONFLICT"])
+        mock.writeResult = null
+        mock.textFiles = ({})
+        mock.updateSetting("editorAutoSave", false)
+        browser.activePane().forceActiveFocus()
+      }
+
       function test_9kc_editorAutoSave() {
         waitRows()
         function writes() { return mock.calls.filter(function (c) { return c.name === "writeText" }) }

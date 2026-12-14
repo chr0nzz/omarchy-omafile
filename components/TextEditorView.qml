@@ -175,7 +175,11 @@ Rectangle {
 
   Component.onDestruction: {
     if (!autoSave || autoSavePaused || !dirty || !writable || !service || textArea.length !== textArea.model.length) return
-    service.writeText(path, textArea.model, identity, false, crlf, bom, null, null)
+    var keeper = service
+    var shown = name
+    keeper.writeText(path, textArea.model, identity, false, crlf, bom, null, function (m) {
+      keeper.reportUnsavedEdit(shown, m)
+    })
   }
 
   function finishClose() {

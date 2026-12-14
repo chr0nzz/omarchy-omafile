@@ -1405,6 +1405,14 @@ Item {
     })
   }
 
+  function reportUnsavedEdit(name, m) {
+    var why = m && m.code === "ECONFLICT"
+      ? (m.message === "deleted" ? "it was deleted on disk" : "it changed on disk")
+      : String((m && m.message) || "unknown error")
+    Quickshell.execDetached(["notify-send", "-a", "Omafile", "Could not save " + name,
+      "Auto save stopped because " + why + ". Your last changes were not saved."])
+  }
+
   function writeText(path, text, expect, force, crlf, bom, onDone, onError) {
     return request({ op: "writetext", path: String(path), text: String(text), expect: expect || ({}),
       force: force === true, crlf: crlf === true, bom: bom === true }, { onDone: onDone, onError: onError })
