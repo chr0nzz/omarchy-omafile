@@ -575,6 +575,50 @@ def remove_at(dir_fd, name, existing):
         os.unlink(name, dir_fd=dir_fd)
 
 
+def temp_name_at(dst_fd):
+    while True:
+        candidate = to_bytes(".omafile-part-%s" % os.urandom(6).hex())
+        if lstat_at(dst_fd, candidate) is None:
+            return candidate
+
+
+LEFT_LIMIT = 50
+OTHER_DRIVE = "it is on another drive"
+CHANGED_DURING_MOVE = "it changed during the move, so the original was kept"
+
+
+def note_left(left, path_bytes, message):
+    if len(left) < LEFT_LIMIT:
+        left.append({"path": to_str(path_bytes), "message": message})
+
+
+def same_content(now, then):
+    return (stat.S_IFMT(now.st_mode) == stat.S_IFMT(then.st_mode)
+            and (now.st_dev, now.st_ino, now.st_size, now.st_mtime_ns) == (then.st_dev, then.st_ino, then.st_size, then.st_mtime_ns))
+
+
+def remove_empty_dir(dir_fd, name, lst, shown, left):
+    try:
+        now = os.lstat(name, dir_fd=dir_fd)
+    except FileNotFoundError:
+        return True
+    except OSError as e:
+        note_left(left, shown, e.strerror or str(e))
+        return False
+    if (now.st_dev, now.st_ino) != (lst.st_dev, lst.st_ino) or not stat.S_ISDIR(now.st_mode):
+        note_left(left, shown, "it was replaced while it was being removed")
+        return False
+    try:
+        os.rmdir(name, dir_fd=dir_fd)
+        return True
+    except FileNotFoundError:
+        return True
+    except OSError as e:
+        busy = e.errno in (errno.ENOTEMPTY, errno.EEXIST)
+        note_left(left, shown, "new items appeared in it" if busy else (e.strerror or str(e)))
+        return False
+
+
 PATH_OPEN_FLAGS = os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC
 MAX_LINK_HOPS = 40
 UNTRUSTED_LINK_ROOTS = (b"/mnt", b"/media", b"/run/media")
@@ -813,6 +857,301 @@ def op_resolve(req):
             info["applyAll"] = apply_all
             info["event"].set()
 
+class CopyJob:
+    def __init__(self, req_id, cancel_event, conflict_mode, progress=True):
+        self.req_id = req_id
+        self.cancel_event = cancel_event
+        self.conflict_mode = conflict_mode
+        self.progress = progress
+        self.copied = 0
+        self.skipped = 0
+        self.errors = []
+        self.kept = []
+        self.bytes_done = 0
+        self.files_done = 0
+        self.total_bytes = 0
+        self.total_files = 0
+        self.start_time = time.monotonic()
+        self.last_progress = 0.0
+        self.state = {}
+        self.top = {"armed": False, "name": None, "merged": False}
+
+    def check_cancel(self):
+        if self.cancel_event.is_set():
+            raise Cancelled()
+
+    def emit_progress(self, current_str, force=False):
+        if not self.progress:
+            return
+        now = time.monotonic()
+        if force or now - self.last_progress >= 0.1:
+            elapsed = now - self.start_time
+            rate = self.bytes_done / elapsed if elapsed > 0 else 0
+            emit({"id": self.req_id, "t": "progress", "bytes": self.bytes_done, "total": self.total_bytes,
+                  "files": self.files_done, "filesTotal": self.total_files, "current": current_str, "rate": rate})
+            self.last_progress = now
+
+    def fail(self, path_bytes, e):
+        self.errors.append({"path": to_str(path_bytes), "message": e.strerror or str(e)})
+
+    def tally(self):
+        return (len(self.errors), self.skipped, len(self.kept))
+
+    def problem(self):
+        for item in self.errors + self.kept:
+            return item["path"] + ": " + item["message"]
+        return ""
+
+    def prescan(self, p):
+        try:
+            lst = os.lstat(p)
+        except OSError:
+            return
+        self.total_files += 1
+        if stat.S_ISLNK(lst.st_mode):
+            return
+        if stat.S_ISDIR(lst.st_mode):
+            try:
+                with os.scandir(p) as it:
+                    for e in it:
+                        if self.cancel_event.is_set():
+                            return
+                        self.prescan(e.path)
+            except OSError:
+                pass
+        else:
+            self.total_bytes += lst.st_size
+
+    def on_other_drive(self, src_fd, lst, src_path):
+        if lst.st_dev == os.fstat(src_fd).st_dev:
+            return False
+        note_left(self.kept, src_path, OTHER_DRIVE)
+        return True
+
+    def place_target(self, src_lst, src_fd, dst_fd, dst_name, src_path, dst_path, same_action, merge_dirs):
+        armed = self.top["armed"]
+        self.top["armed"] = False
+        result = self.place_target_inner(src_lst, src_fd, dst_fd, dst_name, src_path, dst_path, same_action, merge_dirs)
+        if armed:
+            self.top["name"] = result[0]
+            self.top["merged"] = result[2]
+        return result
+
+    def place_target_inner(self, src_lst, src_fd, dst_fd, dst_name, src_path, dst_path, same_action, merge_dirs):
+        existing = lstat_at(dst_fd, dst_name)
+        if existing is None:
+            return dst_name, False, False
+        over_folder = stat.S_ISDIR(existing.st_mode)
+        both_dirs = over_folder and stat.S_ISDIR(src_lst.st_mode)
+        if (existing.st_dev, existing.st_ino) == (src_lst.st_dev, src_lst.st_ino):
+            action = same_action
+        else:
+            action = resolve_conflict(self.req_id, self.cancel_event, to_str(src_path), to_str(dst_path), dst_path,
+                                      self.conflict_mode, self.state, both_dirs, over_folder and not both_dirs)
+        if action == "merge" and both_dirs:
+            return dst_name, False, True
+        if action == "cancel":
+            raise Cancelled()
+        if action == "skip":
+            self.skipped += 1
+            return None, False, False
+        if action == "rename":
+            return unique_name_at(dst_fd, dst_name), False, False
+        if action == "overwrite":
+            if self.state.get("mergeDirs", merge_dirs) and both_dirs:
+                return dst_name, False, True
+            if not over_folder and not stat.S_ISDIR(src_lst.st_mode):
+                return dst_name, True, False
+            try:
+                if over_folder and inside_or_same(real_dir(src_fd), os.path.join(real_dir(dst_fd), dst_name)):
+                    raise OSError(errno.EINVAL, "the folder being replaced holds this item")
+                remove_at(dst_fd, dst_name, existing)
+            except OSError as e:
+                self.fail(src_path, e)
+                return None, False, False
+            return dst_name, False, False
+        raise Cancelled()
+
+    def remove_copied(self, src_fd, src_name, opened, src_path):
+        try:
+            now = os.lstat(src_name, dir_fd=src_fd)
+        except FileNotFoundError:
+            return True
+        except OSError as e:
+            note_left(self.kept, src_path, e.strerror or str(e))
+            return False
+        if same_content(now, opened):
+            try:
+                os.unlink(src_name, dir_fd=src_fd)
+                return True
+            except FileNotFoundError:
+                return True
+            except OSError as e:
+                note_left(self.kept, src_path, e.strerror or str(e))
+                return False
+        note_left(self.kept, src_path, CHANGED_DURING_MOVE)
+        return False
+
+    def copy_at(self, src_fd, src_name, dst_fd, dst_name, src_path, dst_path, same_action="rename", moving=False):
+        self.check_cancel()
+        try:
+            lst = os.lstat(src_name, dir_fd=src_fd)
+        except OSError as e:
+            self.fail(src_path, e)
+            return False
+        if moving and self.on_other_drive(src_fd, lst, src_path):
+            return False
+        target, replace, _ = self.place_target(lst, src_fd, dst_fd, dst_name, src_path, dst_path, same_action, True)
+        if target is None:
+            return False
+        src_str = to_str(src_path)
+        self.emit_progress(src_str)
+        if stat.S_ISLNK(lst.st_mode):
+            try:
+                link = os.readlink(src_name, dir_fd=src_fd)
+                tmp = temp_name_at(dst_fd)
+                os.symlink(link, tmp, dir_fd=dst_fd)
+                try:
+                    if replace:
+                        os.rename(tmp, target, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
+                    else:
+                        rename_noreplace(tmp, dst_fd, target, dst_fd)
+                except OSError:
+                    os.unlink(tmp, dir_fd=dst_fd)
+                    raise
+            except OSError as e:
+                self.fail(src_path, e)
+                return False
+            self.files_done += 1
+            self.copied += 1
+            return self.remove_copied(src_fd, src_name, lst, src_path) if moving else True
+        if stat.S_ISDIR(lst.st_mode):
+            try:
+                child_src = open_checked(src_fd, src_name, lst, os.O_RDONLY | os.O_DIRECTORY)
+            except OSError as e:
+                self.fail(src_path, e)
+                return False
+            try:
+                try:
+                    os.mkdir(target, 0o700, dir_fd=dst_fd)
+                except FileExistsError:
+                    pass
+                child_dst = os.open(target, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dst_fd)
+            except OSError as e:
+                os.close(child_src)
+                self.fail(src_path, e)
+                return False
+            whole = True
+            try:
+                try:
+                    names = sorted(os.fsencode(n) for n in os.listdir(child_src))
+                except OSError as e:
+                    self.fail(src_path, e)
+                    names = []
+                    whole = False
+                for name in names:
+                    self.check_cancel()
+                    child_src_path = os.path.join(src_path, name)
+                    child_dst_path = os.path.join(os.path.dirname(dst_path), target, name)
+                    if moving:
+                        whole = self.move_at(child_src, name, child_dst, name, child_src_path, child_dst_path) and whole
+                    else:
+                        self.copy_at(child_src, name, child_dst, name, child_src_path, child_dst_path)
+                copy_meta_fd(child_dst, lst)
+            finally:
+                os.close(child_src)
+                os.close(child_dst)
+            self.files_done += 1
+            self.copied += 1
+            if not moving:
+                return True
+            return whole and remove_empty_dir(src_fd, src_name, lst, src_path, self.kept)
+        if stat.S_ISREG(lst.st_mode):
+            base = self.bytes_done
+
+            def progress_cb(n):
+                self.bytes_done = base + n
+                self.emit_progress(src_str)
+
+            try:
+                file_src = open_checked(src_fd, src_name, lst, os.O_RDONLY | os.O_NONBLOCK)
+            except OSError as e:
+                self.fail(src_path, e)
+                return False
+            try:
+                opened = os.fstat(file_src)
+                tmp = temp_name_at(dst_fd)
+                file_dst = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                                   0o600, dir_fd=dst_fd)
+            except OSError as e:
+                os.close(file_src)
+                self.fail(src_path, e)
+                return False
+            placed = False
+            try:
+                copy_file_data(file_src, file_dst, progress_cb, self.cancel_event)
+                copy_meta_fd(file_dst, lst)
+                os.close(file_dst)
+                file_dst = None
+                if replace:
+                    os.rename(tmp, target, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
+                else:
+                    rename_noreplace(tmp, dst_fd, target, dst_fd)
+                placed = True
+            except Cancelled:
+                raise
+            except OSError as e:
+                self.fail(src_path, e)
+                self.bytes_done = base
+                return False
+            finally:
+                os.close(file_src)
+                if file_dst is not None:
+                    os.close(file_dst)
+                if not placed:
+                    try:
+                        os.unlink(tmp, dir_fd=dst_fd)
+                    except OSError:
+                        pass
+            self.bytes_done = base + lst.st_size
+            self.files_done += 1
+            self.copied += 1
+            return self.remove_copied(src_fd, src_name, opened, src_path) if moving else True
+        self.fail(src_path, OSError(errno.EINVAL, "special files are not copied"))
+        return False
+
+    def move_at(self, src_fd, src_name, dst_fd, dst_name, src_path, dst_path):
+        self.check_cancel()
+        try:
+            lst = os.lstat(src_name, dir_fd=src_fd)
+        except OSError as e:
+            self.fail(src_path, e)
+            return False
+        if self.on_other_drive(src_fd, lst, src_path):
+            return False
+        target, replace, merged = self.place_target(lst, src_fd, dst_fd, dst_name, src_path, dst_path, "skip", False)
+        if target is None:
+            return False
+        if merged:
+            return self.copy_at(src_fd, src_name, dst_fd, target, src_path, dst_path, "skip", moving=True)
+        self.emit_progress(to_str(src_path))
+        try:
+            if replace:
+                os.rename(src_name, target, src_dir_fd=src_fd, dst_dir_fd=dst_fd)
+            else:
+                rename_noreplace(src_name, src_fd, target, dst_fd)
+        except OSError as e:
+            if e.errno != errno.EXDEV:
+                self.fail(src_path, e)
+                return False
+            return self.copy_at(src_fd, src_name, dst_fd, target, src_path,
+                                os.path.join(os.path.dirname(dst_path), target), "skip", moving=True)
+        self.bytes_done += 0 if stat.S_ISDIR(lst.st_mode) else lst.st_size
+        self.files_done += 1
+        self.copied += 1
+        return True
+
+
 def op_copy_move(req, cancel_event, is_move, complete=None):
     req_id = req["id"]
     sources = req.get("sources") or []
@@ -830,273 +1169,12 @@ def op_copy_move(req, cancel_event, is_move, complete=None):
     except OSError as e:
         send_error(req_id, errno_code(e), e.strerror or str(e), dest)
         return
-
-    total_bytes = 0
-    total_files = 0
-
-    def prescan(p):
-        nonlocal total_bytes, total_files
-        try:
-            lst = os.lstat(p)
-        except OSError:
-            return
-        total_files += 1
-        if stat.S_ISLNK(lst.st_mode):
-            return
-        if stat.S_ISDIR(lst.st_mode):
-            try:
-                with os.scandir(p) as it:
-                    for e in it:
-                        if cancel_event.is_set():
-                            return
-                        prescan(e.path)
-            except OSError:
-                pass
-        else:
-            total_bytes += lst.st_size
-
+    job = CopyJob(req_id, cancel_event, conflict_mode)
     for s in sources:
-        prescan(to_bytes(s))
+        job.prescan(to_bytes(s))
     if cancel_event.is_set():
         send_error(req_id, "ECANCELED", "cancelled")
         return
-
-    copied = 0
-    skipped = 0
-    errors = []
-    bytes_done = [0]
-    files_done = [0]
-    start_time = time.monotonic()
-    last_progress = [0.0]
-    job_state = {}
-
-    def emit_progress(current_str, force=False):
-        now = time.monotonic()
-        if force or now - last_progress[0] >= 0.1:
-            elapsed = now - start_time
-            rate = bytes_done[0] / elapsed if elapsed > 0 else 0
-            emit({"id": req_id, "t": "progress", "bytes": bytes_done[0], "total": total_bytes,
-                  "files": files_done[0], "filesTotal": total_files, "current": current_str, "rate": rate})
-            last_progress[0] = now
-
-    def fail(path_bytes, e):
-        errors.append({"path": to_str(path_bytes), "message": e.strerror or str(e)})
-
-    top = {"armed": False, "name": None, "merged": False}
-
-    def place_target(src_lst, src_fd, dst_fd, dst_name, src_path, dst_path, same_action, merge_dirs):
-        nonlocal skipped
-        armed = top["armed"]
-        top["armed"] = False
-        result = place_target_inner(src_lst, src_fd, dst_fd, dst_name, src_path, dst_path, same_action, merge_dirs)
-        if armed:
-            top["name"] = result[0]
-            top["merged"] = result[2]
-        return result
-
-    def place_target_inner(src_lst, src_fd, dst_fd, dst_name, src_path, dst_path, same_action, merge_dirs):
-        nonlocal skipped
-        existing = lstat_at(dst_fd, dst_name)
-        if existing is None:
-            return dst_name, False, False
-        over_folder = stat.S_ISDIR(existing.st_mode)
-        both_dirs = over_folder and stat.S_ISDIR(src_lst.st_mode)
-        if (existing.st_dev, existing.st_ino) == (src_lst.st_dev, src_lst.st_ino):
-            action = same_action
-        else:
-            action = resolve_conflict(req_id, cancel_event, to_str(src_path), to_str(dst_path), dst_path, conflict_mode, job_state, both_dirs, over_folder and not both_dirs)
-        if action == "merge" and both_dirs:
-            return dst_name, False, True
-        if action == "cancel":
-            raise Cancelled()
-        if action == "skip":
-            skipped += 1
-            return None, False, False
-        if action == "rename":
-            return unique_name_at(dst_fd, dst_name), False, False
-        if action == "overwrite":
-            if job_state.get("mergeDirs", merge_dirs) and both_dirs:
-                return dst_name, False, True
-            if not over_folder and not stat.S_ISDIR(src_lst.st_mode):
-                return dst_name, True, False
-            try:
-                if over_folder and inside_or_same(real_dir(src_fd), os.path.join(real_dir(dst_fd), dst_name)):
-                    raise OSError(errno.EINVAL, "the folder being replaced holds this item")
-                remove_at(dst_fd, dst_name, existing)
-            except OSError as e:
-                fail(src_path, e)
-                return None, False, False
-            return dst_name, False, False
-        raise Cancelled()
-
-    def temp_name_at(dst_fd):
-        while True:
-            candidate = to_bytes(".omafile-part-%s" % os.urandom(6).hex())
-            if lstat_at(dst_fd, candidate) is None:
-                return candidate
-
-    def copy_at(src_fd, src_name, dst_fd, dst_name, src_path, dst_path, same_action="rename", moving=False):
-        nonlocal copied
-        if cancel_event.is_set():
-            raise Cancelled()
-        try:
-            lst = os.lstat(src_name, dir_fd=src_fd)
-        except OSError as e:
-            fail(src_path, e)
-            return
-        target, replace, _ = place_target(lst, src_fd, dst_fd, dst_name, src_path, dst_path, same_action, True)
-        if target is None:
-            return
-        src_str = to_str(src_path)
-        emit_progress(src_str)
-        if stat.S_ISLNK(lst.st_mode):
-            try:
-                link = os.readlink(src_name, dir_fd=src_fd)
-                tmp = temp_name_at(dst_fd)
-                os.symlink(link, tmp, dir_fd=dst_fd)
-                try:
-                    if replace:
-                        os.rename(tmp, target, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
-                    else:
-                        rename_noreplace(tmp, dst_fd, target, dst_fd)
-                except OSError:
-                    os.unlink(tmp, dir_fd=dst_fd)
-                    raise
-            except OSError as e:
-                fail(src_path, e)
-                return
-            files_done[0] += 1
-            copied += 1
-        elif stat.S_ISDIR(lst.st_mode):
-            try:
-                child_src = open_checked(src_fd, src_name, lst, os.O_RDONLY | os.O_DIRECTORY)
-            except OSError as e:
-                fail(src_path, e)
-                return
-            try:
-                try:
-                    os.mkdir(target, 0o700, dir_fd=dst_fd)
-                except FileExistsError:
-                    pass
-                child_dst = os.open(target, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dst_fd)
-            except OSError as e:
-                os.close(child_src)
-                fail(src_path, e)
-                return
-            try:
-                try:
-                    names = sorted(os.fsencode(n) for n in os.listdir(child_src))
-                except OSError as e:
-                    fail(src_path, e)
-                    names = []
-                for name in names:
-                    if cancel_event.is_set():
-                        raise Cancelled()
-                    (move_at if moving else copy_at)(child_src, name, child_dst, name,
-                            os.path.join(src_path, name), os.path.join(os.path.dirname(dst_path), target, name))
-                copy_meta_fd(child_dst, lst)
-                if moving:
-                    try:
-                        os.rmdir(src_name, dir_fd=src_fd)
-                    except OSError as e:
-                        if e.errno != errno.ENOTEMPTY:
-                            fail(src_path, e)
-            finally:
-                os.close(child_src)
-                os.close(child_dst)
-            files_done[0] += 1
-            copied += 1
-        elif stat.S_ISREG(lst.st_mode):
-            base = bytes_done[0]
-
-            def progress_cb(n):
-                bytes_done[0] = base + n
-                emit_progress(src_str)
-
-            try:
-                file_src = open_checked(src_fd, src_name, lst, os.O_RDONLY | os.O_NONBLOCK)
-            except OSError as e:
-                fail(src_path, e)
-                return
-            try:
-                tmp = temp_name_at(dst_fd)
-                file_dst = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
-                                   0o600, dir_fd=dst_fd)
-            except OSError as e:
-                os.close(file_src)
-                fail(src_path, e)
-                return
-            placed = False
-            try:
-                copy_file_data(file_src, file_dst, progress_cb, cancel_event)
-                copy_meta_fd(file_dst, lst)
-                os.close(file_dst)
-                file_dst = None
-                if replace:
-                    os.rename(tmp, target, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
-                else:
-                    rename_noreplace(tmp, dst_fd, target, dst_fd)
-                placed = True
-            except Cancelled:
-                raise
-            except OSError as e:
-                fail(src_path, e)
-                bytes_done[0] = base
-                return
-            finally:
-                os.close(file_src)
-                if file_dst is not None:
-                    os.close(file_dst)
-                if not placed:
-                    try:
-                        os.unlink(tmp, dir_fd=dst_fd)
-                    except OSError:
-                        pass
-            bytes_done[0] = base + lst.st_size
-            files_done[0] += 1
-            copied += 1
-        else:
-            fail(src_path, OSError(errno.EINVAL, "special files are not copied"))
-
-    def move_at(src_fd, src_name, dst_fd, dst_name, src_path, dst_path):
-        nonlocal copied
-        if cancel_event.is_set():
-            raise Cancelled()
-        try:
-            lst = os.lstat(src_name, dir_fd=src_fd)
-        except OSError as e:
-            fail(src_path, e)
-            return
-        target, replace, merged = place_target(lst, src_fd, dst_fd, dst_name, src_path, dst_path, "skip", False)
-        if target is None:
-            return
-        if merged:
-            copy_at(src_fd, src_name, dst_fd, target, src_path, dst_path, "skip", moving=True)
-            return
-        emit_progress(to_str(src_path))
-        try:
-            if replace:
-                os.rename(src_name, target, src_dir_fd=src_fd, dst_dir_fd=dst_fd)
-            else:
-                rename_noreplace(src_name, src_fd, target, dst_fd)
-            size = 0 if stat.S_ISDIR(lst.st_mode) else lst.st_size
-            bytes_done[0] += size
-            files_done[0] += 1
-            copied += 1
-        except OSError as e:
-            if e.errno != errno.EXDEV:
-                fail(src_path, e)
-                return
-            before = len(errors)
-            skipped_before = skipped
-            copy_at(src_fd, src_name, dst_fd, target, src_path, os.path.join(os.path.dirname(dst_path), target), "skip")
-            if len(errors) != before or skipped != skipped_before:
-                return
-            try:
-                remove_at(src_fd, src_name, lst)
-            except OSError as e2:
-                fail(src_path, e2)
-
     try:
         dest_fd = open_dir_safely(dest_bytes)
         dfst = os.fstat(dest_fd)
@@ -1109,41 +1187,41 @@ def op_copy_move(req, cancel_event, is_move, complete=None):
     created = []
     try:
         for s in sources:
-            if cancel_event.is_set():
-                raise Cancelled()
+            job.check_cancel()
             src_bytes = to_bytes(s).rstrip(b"/") or b"/"
             name = os.path.basename(src_bytes)
             dst_bytes = os.path.join(dest_bytes, name)
             try:
                 parent_fd = open_parent(src_bytes)
             except OSError as e:
-                fail(src_bytes, e)
+                job.fail(src_bytes, e)
                 continue
-            before = (len(errors), skipped)
-            top["armed"] = True
-            top["name"] = None
-            top["merged"] = False
+            before = job.tally()
+            job.top["armed"] = True
+            job.top["name"] = None
+            job.top["merged"] = False
             try:
                 src_lst = lstat_at(parent_fd, name)
                 if (src_lst is not None and stat.S_ISDIR(src_lst.st_mode)
                         and inside_or_same(real_dir(dest_fd), os.path.join(real_dir(parent_fd), name))):
-                    fail(src_bytes, OSError(errno.EINVAL, "a folder cannot go inside itself"))
+                    job.fail(src_bytes, OSError(errno.EINVAL, "a folder cannot go inside itself"))
                 elif is_move:
-                    move_at(parent_fd, name, dest_fd, name, src_bytes, dst_bytes)
+                    job.move_at(parent_fd, name, dest_fd, name, src_bytes, dst_bytes)
                 else:
-                    copy_at(parent_fd, name, dest_fd, name, src_bytes, dst_bytes)
+                    job.copy_at(parent_fd, name, dest_fd, name, src_bytes, dst_bytes)
             finally:
-                top["armed"] = False
+                job.top["armed"] = False
                 os.close(parent_fd)
-            if (len(errors), skipped) == before and top["name"] is not None and not top["merged"]:
-                created.append({"source": s, "path": to_str(os.path.join(dest_bytes, top["name"]))})
+            if job.tally() == before and job.top["name"] is not None and not job.top["merged"]:
+                created.append({"source": s, "path": to_str(os.path.join(dest_bytes, job.top["name"]))})
     except Cancelled:
         send_error(req_id, "ECANCELED", "cancelled")
         return
     finally:
         os.close(dest_fd)
-    emit_progress("", force=True)
-    (complete or send_done)(req_id, copied=copied, skipped=skipped, errors=errors, created=created)
+    job.emit_progress("", force=True)
+    (complete or send_done)(req_id, copied=job.copied, skipped=job.skipped, errors=job.errors, kept=job.kept,
+                            created=created)
 
 def xdg_data_home_bytes():
     v = os.environ.get("XDG_DATA_HOME")
@@ -1312,26 +1390,22 @@ def fd_path(dir_fd, name):
     return b"/proc/self/fd/%d/%s" % (dir_fd, name)
 
 
+class PartlyMoved(OSError):
+    pass
+
+
 def move_across(src_fd, src_name, dst_fd, dst_name):
     if lstat_at(dst_fd, dst_name) is not None:
         raise OSError(errno.EEXIST, os.strerror(errno.EEXIST), to_str(dst_name))
-    lst = os.lstat(src_name, dir_fd=src_fd)
-    dst = fd_path(dst_fd, dst_name)
-    if stat.S_ISLNK(lst.st_mode):
-        os.symlink(os.readlink(src_name, dir_fd=src_fd), dst_name, dir_fd=dst_fd)
-        os.unlink(src_name, dir_fd=src_fd)
-    elif stat.S_ISDIR(lst.st_mode):
-        shutil.copytree(fd_path(src_fd, src_name), dst, symlinks=True, copy_function=shutil.copy2)
-        shutil.rmtree(src_name, dir_fd=src_fd)
-    elif stat.S_ISREG(lst.st_mode):
-        src = os.open(src_name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=src_fd)
-        try:
-            shutil.copy2(b"/proc/self/fd/%d" % src, dst)
-        finally:
-            os.close(src)
-        os.unlink(src_name, dir_fd=src_fd)
-    else:
-        raise OSError(errno.EXDEV, "this kind of item cannot be moved to another drive", to_str(src_name))
+    job = CopyJob(None, threading.Event(), "skip", progress=False)
+    src_path = os.path.join(real_dir(src_fd), src_name)
+    dst_path = os.path.join(real_dir(dst_fd), dst_name)
+    if job.copy_at(src_fd, src_name, dst_fd, dst_name, src_path, dst_path, "skip", moving=True):
+        return
+    problem = job.problem() or "it could not be moved to the other drive"
+    if lstat_at(dst_fd, dst_name) is None:
+        raise OSError(errno.EIO, problem)
+    raise PartlyMoved(errno.EIO, "only part of it was moved, the rest stayed: " + problem)
 
 
 def trash_one(src):
@@ -1360,6 +1434,8 @@ def trash_one(src):
                             raise
                         move_across(pfd, name, files_fd, candidate)
                     return candidate
+                except PartlyMoved:
+                    raise
                 except OSError as e:
                     try:
                         os.unlink(candidate + b".trashinfo", dir_fd=info_fd)

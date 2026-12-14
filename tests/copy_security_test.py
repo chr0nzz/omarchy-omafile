@@ -1,14 +1,40 @@
 import errno
 import importlib.machinery
 import importlib.util
+import json
 import os
 import shutil
 import stat
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 HELPER_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "omafile-helper")
+
+NAMESPACE_PRELUDE = r'''
+import importlib.machinery, importlib.util, json, os, subprocess, sys, threading
+for point in json.loads(sys.argv[2]):
+    subprocess.run(["mount", "-t", "tmpfs", "tmpfs", point], check=True)
+spec = importlib.util.spec_from_loader("omafile_helper_ns", importlib.machinery.SourceFileLoader("omafile_helper_ns", sys.argv[1]))
+helper = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helper)
+out = []
+helper.emit = out.append
+'''
+
+
+def run_with_drives(test, mounts, body, *args):
+    if shutil.which("unshare") is None or shutil.which("mount") is None:
+        test.skipTest("needs unshare and mount to make a second drive")
+    if subprocess.run(["unshare", "-Urm", "true"], capture_output=True).returncode != 0:
+        test.skipTest("user namespaces are not available here")
+    proc = subprocess.run(["unshare", "-Urm", sys.executable, "-I", "-c", NAMESPACE_PRELUDE + body, HELPER_PATH,
+                           json.dumps(mounts)] + list(args), capture_output=True, text=True, timeout=60)
+    test.assertEqual(proc.returncode, 0, proc.stderr)
+    return json.loads(proc.stdout.strip().splitlines()[-1])
 
 
 def load_helper():
@@ -133,7 +159,9 @@ class CopySecurityTests(CopyFixture):
             os.chmod(self.path("shared", "album", "locked.jpg"), stat.S_IRUSR | stat.S_IWUSR)
         self.assertEqual(len(done["errors"]), 1)
         self.assertTrue(os.path.exists(self.path("shared", "album", "locked.jpg")), "nothing is lost")
-        self.assertTrue(os.path.exists(self.path("shared", "album", "ok.jpg")))
+        self.assertFalse(os.path.exists(self.path("shared", "album", "ok.jpg")), "what was copied is moved")
+        self.assertTrue(os.path.exists(self.path("dest", "album", "ok.jpg")))
+        self.assertEqual(done["created"], [])
 
     def test_special_files_are_skipped_instead_of_hanging(self):
         os.mkfifo(self.path("shared", "pipe"))
@@ -262,6 +290,129 @@ class SymlinkDestinationTests(CopyFixture):
         self.assertEqual(done["code"], "ESTALE")
         self.assertEqual(os.listdir(self.path("dest")), [])
         self.assertFalse(os.path.exists(self.path("private", "report.txt")))
+
+
+class CrossDriveMoveTests(CopyFixture):
+    def cross_drive(self):
+        real = self.helper.rename_noreplace
+
+        def fake(src_name, src_fd, dst_name, dst_fd):
+            if os.fsencode(src_name).startswith(b".omafile-part-"):
+                return real(src_name, src_fd, dst_name, dst_fd)
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+
+        self.helper.rename_noreplace = fake
+
+    def during_copy(self, change):
+        real = self.helper.copy_file_data
+        real_copy2 = shutil.copy2
+        fired = []
+
+        def once():
+            if not fired:
+                fired.append(True)
+                change()
+
+        def hooked(*args, **kwargs):
+            once()
+            return real(*args, **kwargs)
+
+        def hooked_copy2(*args, **kwargs):
+            once()
+            return real_copy2(*args, **kwargs)
+
+        self.helper.copy_file_data = hooked
+        patcher = mock.patch.object(shutil, "copy2", hooked_copy2)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return fired
+
+    def write(self, path, text):
+        with open(path, "w") as f:
+            f.write(text)
+
+    def read(self, path):
+        with open(path) as f:
+            return f.read()
+
+    def test_a_file_added_to_a_folder_during_a_cross_drive_move_stays_behind(self):
+        os.makedirs(self.path("shared", "Folder"))
+        self.write(self.path("shared", "Folder", "video.bin"), "v" * 1000)
+        self.cross_drive()
+        fired = self.during_copy(lambda: self.write(self.path("shared", "Folder", "download.pdf"), "new"))
+        done = self.run_op([self.path("shared", "Folder")], self.path("dest"), is_move=True)
+        self.assertTrue(fired)
+        self.assertEqual(done["errors"], [])
+        self.assertEqual(self.read(self.path("shared", "Folder", "download.pdf")), "new", "the new file is never deleted")
+        self.assertFalse(os.path.exists(self.path("shared", "Folder", "video.bin")), "what was copied is moved")
+        self.assertEqual(self.read(self.path("dest", "Folder", "video.bin")), "v" * 1000)
+        self.assertEqual(done["kept"], [{"path": self.path("shared", "Folder"), "message": "new items appeared in it"}])
+        self.assertEqual(done["created"], [], "a partial move is not offered for undo")
+
+    def test_a_file_saved_over_during_a_cross_drive_move_is_kept(self):
+        self.write(self.path("shared", "notes.txt"), "version 1")
+        self.cross_drive()
+
+        def save():
+            self.write(self.path("shared", ".notes.tmp"), "version 2")
+            os.replace(self.path("shared", ".notes.tmp"), self.path("shared", "notes.txt"))
+
+        self.during_copy(save)
+        done = self.run_op([self.path("shared", "notes.txt")], self.path("dest"), is_move=True)
+        self.assertEqual(self.read(self.path("shared", "notes.txt")), "version 2", "the newer save survives")
+        self.assertEqual(self.read(self.path("dest", "notes.txt")), "version 1")
+        self.assertEqual(done["kept"], [{"path": self.path("shared", "notes.txt"), "message": self.helper.CHANGED_DURING_MOVE}])
+
+    def test_a_file_written_to_during_a_cross_drive_move_is_kept(self):
+        self.write(self.path("shared", "log.txt"), "line 1\n")
+        self.cross_drive()
+
+        def append():
+            with open(self.path("shared", "log.txt"), "a") as f:
+                f.write("line 2\n")
+
+        self.during_copy(append)
+        done = self.run_op([self.path("shared", "log.txt")], self.path("dest"), is_move=True)
+        self.assertEqual(self.read(self.path("shared", "log.txt")), "line 1\nline 2\n")
+        self.assertEqual(len(done["kept"]), 1)
+
+    def test_trash_across_drives_keeps_what_appeared_during_the_copy(self):
+        os.makedirs(self.path("shared", "Tax"))
+        self.write(self.path("shared", "Tax", "2025.pdf"), "old")
+        data = self.path("data")
+        patcher = mock.patch.dict(os.environ, {"XDG_DATA_HOME": data})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.cross_drive()
+        self.during_copy(lambda: self.write(self.path("shared", "Tax", "2026.pdf"), "new"))
+        self.helper.op_trash({"id": 1, "paths": [self.path("shared", "Tax")]})
+        result = self.out[-1]["results"][0]
+        self.assertFalse(result["ok"])
+        self.assertIn("only part of it was moved", result["message"])
+        self.assertEqual(self.read(self.path("shared", "Tax", "2026.pdf")), "new")
+        self.assertEqual(self.read(os.path.join(data, "Trash", "files", "Tax", "2025.pdf")), "old")
+        self.assertEqual(os.listdir(os.path.join(data, "Trash", "info")), ["Tax.trashinfo"], "the moved part can be restored")
+
+    def test_a_real_cross_drive_move_keeps_a_file_added_during_the_copy(self):
+        os.makedirs(self.path("shared", "Folder"))
+        self.write(self.path("shared", "Folder", "video.bin"), "v" * 1000)
+        os.makedirs(self.path("usb"))
+        body = r'''
+real = helper.copy_file_data
+def hooked(*args):
+    if not os.path.exists(sys.argv[3] + "/download.pdf"):
+        with open(sys.argv[3] + "/download.pdf", "w") as f:
+            f.write("new")
+    return real(*args)
+helper.copy_file_data = hooked
+helper.op_copy_move({"id": 1, "sources": [sys.argv[3]], "dest": sys.argv[4], "conflict": "ask"}, threading.Event(), True)
+print(json.dumps({"done": out[-1], "dest": sorted(os.listdir(sys.argv[4] + "/Folder"))}))
+'''
+        got = run_with_drives(self, [self.path("usb")], body, self.path("shared", "Folder"), self.path("usb"))
+        self.assertEqual(got["dest"], ["video.bin"])
+        self.assertEqual(got["done"]["errors"], [])
+        self.assertEqual(len(got["done"]["kept"]), 1)
+        self.assertEqual(sorted(os.listdir(self.path("shared", "Folder"))), ["download.pdf"])
 
 
 class PlainCopyOs:
