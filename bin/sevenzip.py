@@ -1,3 +1,4 @@
+import bisect
 import os
 import re
 import shutil
@@ -267,13 +268,26 @@ def special_entry(rec, mode, tar):
     return ""
 
 
+BROWSE_ROWS = 100000
+EXTRACT_ROWS = 250000
+NAME_CHARS = 64 << 20
+
+
 def listing(exe, path, event, password="", large=False, warn=None):
     before = stamp(path)
     rows = ArchiveDirectory()
     header = []
     notices = {}
-    unaddressable = []
-    duplicates = []
+    unaddressable = Tally()
+    duplicates = Tally()
+    limit = EXTRACT_ROWS if large else BROWSE_ROWS
+    size = 0
+
+    def grow(name):
+        nonlocal size
+        size += len(name)
+        if len(rows) >= limit or size > NAME_CHARS:
+            raise ArchiveError("Too many archive members to " + ("extract" if large else "browse or edit"))
 
     def read(pipe):
         rec = {}
@@ -316,8 +330,6 @@ def listing(exe, path, event, password="", large=False, warn=None):
     def record(rec):
         if not rec.get("Path") and not rows and any(line.startswith("Type = ") and line[7:].lower() in STREAM_TYPES for line in header):
             rec["Path"] = (path.stem if path.suffix else path.name + "~") + (".tar" if path.suffix.lower() in TAR_ALIASES else "")
-        if not large and len(rows) >= 100000:
-            raise ArchiveError("Too many archive members to browse or edit")
         if "Path" not in rec:
             raise ArchiveError("Invalid archive directory")
         attrs = rec.get("Attributes", "")
@@ -333,7 +345,7 @@ def listing(exe, path, event, password="", large=False, warn=None):
         except ArchiveError:
             if not warn:
                 raise
-            unaddressable.append(name)
+            unaddressable.add(name)
             rows.filtered = True
             return
         mode = re.search(r"(?:^| )([-0dlbcps])([rwxStTs-]{9})(?:$| )", attrs + " " + rec.get("Mode", ""))
@@ -341,12 +353,13 @@ def listing(exe, path, event, password="", large=False, warn=None):
         if name in rows:
             if warn is None:
                 raise ArchiveError("Archive contains duplicate member names")
-            duplicates.append(name)
+            duplicates.add(name)
             rows.ambiguous = True
             if reason or rows[name]["folder"] != directory:
                 rows[name]["special"] = True
                 rows[name]["skipReason"] = "conflicting member types"
             return
+        grow(name)
         rows[name] = dict(folder=directory, special=bool(reason), encrypted=rec.get("Encrypted") == "+")
         if reason:
             rows[name]["skipReason"] = reason
@@ -363,7 +376,7 @@ def listing(exe, path, event, password="", large=False, warn=None):
     def recover(code, message):
         if not warn:
             return False
-        if (code == 2 and rows and rows.damaged and notices and not unaddressable and not duplicates
+        if (code == 2 and rows and rows.damaged and notices and not unaddressable.count and not duplicates.count
                 and set(notices) <= {"Unexpected end of archive", "Headers Error"}):
             return message == "7-Zip exited with code 2" or all(s.strip() in ("", "ERRORS:", *notices) for s in message.splitlines())
         if code != 1:
@@ -374,22 +387,23 @@ def listing(exe, path, event, password="", large=False, warn=None):
     if warn:
         for message in notices:
             warn(message)
-        if unaddressable:
-            warn("Skipping name 7-Zip cannot address (%d): %s" % (len(unaddressable), sample_names(unaddressable)))
-        if duplicates:
-            warn("Duplicate members, keeping the first (%d): %s" % (len(duplicates), sample_names(duplicates)))
+        if unaddressable.count:
+            warn("Skipping name 7-Zip cannot address (%d): %s" % (unaddressable.count, sample_names(unaddressable.names, unaddressable.count)))
+        if duplicates.count:
+            warn("Duplicate members, keeping the first (%d): %s" % (duplicates.count, sample_names(duplicates.names, duplicates.count)))
     header = "\n".join(header)
     kind = re.search(r"^Type = (.+)$", header, re.M)
     if not kind:
         raise ArchiveError("7-Zip did not return an archive type")
     for name in tuple(rows):
+        checked(event)
         for parent in parents(name):
             if parent in rows:
                 break
+            grow(parent)
             rows[parent] = dict(path=parent, folder=True, implicit=True)
-            if not large and len(rows) > 100000:
-                raise ArchiveError("Too many archive members to browse or edit")
     for name in sorted(rows, key=lambda n: n.count("/")):
+        checked(event)
         parent = rows.get(name.rpartition("/")[0])
         if parent and (not parent["folder"] or parent.get("special")):
             if warn is None:
@@ -446,7 +460,7 @@ def opts(kind, req):
     return flags
 
 
-def selected(rows, names, prefix):
+def selected(rows, names, prefix, event):
     if prefix:
         member(prefix)
     if names is None:
@@ -456,7 +470,20 @@ def selected(rows, names, prefix):
         raise ArchiveError("Select members in the current archive folder")
     if all(not rows[n]["folder"] for n in roots):
         return list(dict.fromkeys(names))
-    return [n for n in rows if n in roots or any(p in roots for p in parents(n))]
+    ordered = sorted(rows)
+    chosen = set(roots)
+    for root in roots:
+        if not rows[root]["folder"]:
+            continue
+        head = root + "/"
+        for i in range(bisect.bisect_left(ordered, head), len(ordered)):
+            if not ordered[i].startswith(head):
+                break
+            if not i % 4096:
+                checked(event)
+            chosen.add(ordered[i])
+    checked(event)
+    return [n for n in rows if n in chosen]
 
 
 def parents(name):
@@ -491,6 +518,7 @@ def unpack(exe, source, rows, names, root, event, threads, password, warn=None):
     if insensitive:
         spelling = {}
         for n in sorted(names):
+            checked(event)
             for part in (*reversed(tuple(parents(n))), n):
                 if spelling.setdefault(part.casefold(), part) != part:
                     skipped.setdefault(n, "conflicting spelling")
@@ -510,14 +538,21 @@ def unpack(exe, source, rows, names, root, event, threads, password, warn=None):
     subset = bool(filtered) or len(names) != len(rows)
     expected = set(names)
     if subset:
+        walked = set()
         for name in names:
-            expected.update(parents(name))
+            checked(event)
+            for parent in parents(name):
+                if parent in walked:
+                    break
+                walked.add(parent)
+        expected |= walked
     args = ["x", "-y", "-aos", "-bb0", "-bso0", "-bsp0", "-spd", "-ssc", "-sccUTF-8", "-scsUTF-8", threads, "-o" + root.name, str(source)]
     if subset:
         selectors = root.with_suffix(".members")
         chosen_dirs = {n for n in names if rows[n]["folder"] and not rows[n].get("implicit") and "stored" not in rows[n]} if not filtered else set()
         with selectors.open("x", encoding="utf-8", newline="\n") as f:
             for name in names:
+                checked(event)
                 if rows[name].get("implicit") or (filtered and rows[name]["folder"]):
                     continue
                 if "stored" in rows[name] or not any(p in chosen_dirs for p in parents(name)):
@@ -638,9 +673,21 @@ def shown(name):
     return name if len(name) <= 100 else name[:48] + "…" + name[-48:]
 
 
-def sample_names(names):
+class Tally:
+    def __init__(self):
+        self.count = 0
+        self.names = []
+
+    def add(self, name):
+        self.count += 1
+        if len(self.names) < 64:
+            self.names.append(name)
+
+
+def sample_names(names, total=None):
+    total = len(names) if total is None else total
     first = sorted(names)[:8]
-    return ", ".join(map(shown, first)) + (" (+%d more)" % (len(names) - len(first)) if len(names) > len(first) else "")
+    return ", ".join(map(shown, first)) + (" (+%d more)" % (total - len(first)) if total > len(first) else "")
 
 
 def wrapped_tar(archive, payload):
@@ -854,7 +901,7 @@ def process_at(exe, req, event, conflict, deliver, warn, original, layer=None, p
         dest = Path(req["dest"])
         if not dest.is_absolute() or not dest.is_dir():
             raise ArchiveError("Choose an existing destination folder")
-        names = selected(rows, req.get("members"), prefix)
+        names = selected(rows, req.get("members"), prefix, event)
         if action == "move" and not req.get("members"):
             raise ArchiveError("Select members to move")
         threads = thread_switch(req.get("threads"))
