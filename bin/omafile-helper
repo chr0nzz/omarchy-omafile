@@ -5705,16 +5705,19 @@ ACTIVE_ARCHIVES = set()
 
 
 def sevenzip_program():
-    path = os.path.realpath("/usr/bin/7z")
-    st = os.lstat(path)
-    if (not stat.S_ISREG(st.st_mode) or not trusted_node(st) or not os.access(path, os.X_OK)
-            or not trusted_directory_chain(os.path.dirname(path))):
-        raise OSError("No trusted 7-Zip executable found")
-    return path
+    return trusted_program("7z")
+
+
+def sevenzip_env():
+    env = trusted_env()
+    if os.environ.get("TZ"):
+        env["TZ"] = os.environ["TZ"]
+    return env
 
 
 def op_sevenzip(req, event):
     import sevenzip
+    sevenzip.environment = sevenzip_env
     req_id = req["id"]
     allow_remaining = False
     def confirm(message):

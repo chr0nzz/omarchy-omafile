@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import runpy
 import shutil
 import signal
 import subprocess
@@ -8,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 import zipfile
 
 BIN = Path(__file__).resolve().parents[1] / "bin"
@@ -113,6 +115,42 @@ class SevenZipChildren(unittest.TestCase):
         group, own = z.run(exe, ["l"], threading.Event()).split()
         self.assertEqual(group, own)
         self.assertNotEqual(int(group), os.getpgrp())
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "Omafile helper requires Linux")
+class HelperLaunch(unittest.TestCase):
+    def setUp(self):
+        self.handler = runpy.run_path(str(BIN / "omafile-helper"))["op_sevenzip"]
+        self.api = self.handler.__globals__
+        self.addCleanup(setattr, z, "environment", z.environment)
+
+    def test_7zip_is_found_through_trusted_program(self):
+        asked = []
+        with patch.dict(self.api, {"trusted_program": lambda name: asked.append(name) or "/usr/bin/7z"}):
+            self.assertEqual("/usr/bin/7z", self.api["sevenzip_program"]())
+        self.assertEqual(["7z"], asked)
+
+    def test_7zip_runs_with_the_trusted_environment_and_tz(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            dump = base / "env"
+            exe = base / "fake-7z"
+            exe.write_text("#!/bin/sh\nenv > '%s'\nexit 2\n" % dump, encoding="utf-8")
+            exe.chmod(0o755)
+            target = base / "a.zip"
+            target.write_bytes(b"not an archive")
+            events = []
+            injected = {"TZ": "America/Toronto", "LD_PRELOAD": "/nonexistent/inject.so", "OMAFILE_INJECTED": "1",
+                        "PATH": "/nonexistent/bin:" + os.environ.get("PATH", "")}
+            with patch.dict(os.environ, injected), \
+                    patch.dict(self.api, {"sevenzip_program": lambda: str(exe), "emit": events.append}):
+                self.handler(dict(id=1, op="sevenzip", action="identify", path=str(target)), threading.Event())
+                expected = dict(self.api["trusted_env"](), TZ="America/Toronto")
+            self.assertEqual([{"id": 1, "t": "done", "readable": False}], events)
+            seen = dict(line.split("=", 1) for line in dump.read_text().splitlines() if "=" in line)
+            for shell_own in ("PWD", "OLDPWD", "SHLVL", "_"):
+                seen.pop(shell_own, None)
+            self.assertEqual(expected, seen)
 
 
 @unittest.skipUnless(os.environ.get("SEVENZIP") or shutil.which("7z"), "7zip required")
