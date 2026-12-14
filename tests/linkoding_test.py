@@ -78,6 +78,14 @@ class Linkoding(unittest.TestCase):
             with self.assertRaises(ValueError):
                 link.base(value,"fallback")
 
+    def test_plain_http_is_only_for_this_machine(self):
+        for value in ["http://127.0.0.1:4000", "http://127.8.9.10/view", "http://[::1]:8080", "http://LOCALHOST"]:
+            self.assertTrue(link.base(value).startswith("http://"))
+        for value in ["http://example.org", "http://192.168.1.4:8080", "http://localhost.example.org",
+                      "http://[::ffff:8.8.8.8]", "http://10.0.0.1"]:
+            with self.assertRaisesRegex(ValueError, "https"):
+                link.base(value)
+
     def test_delivery_keeps_fragment_verbatim_and_limits_browser_by_bytes(self):
         copied = []
         code = "#m:a#b%20/+?"

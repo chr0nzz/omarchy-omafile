@@ -1,4 +1,5 @@
 import ctypes
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -21,6 +22,15 @@ PR_SET_PDEATHSIG = 1
 LIBC = ctypes.CDLL(None, use_errno=True)
 
 
+def loopback(host):
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def base(value, default=""):
     value = str(value or "").strip().rstrip("/") or default
     if not value:
@@ -31,6 +41,8 @@ def base(value, default=""):
             or parts.password is not None or any(c.isspace() or ord(c) < 32 or c in "\\?#" for c in url)):
         raise ValueError("Enter a host and optional path, without a query or fragment")
     _ = parts.port
+    if parts.scheme == "http" and not loopback(parts.hostname):
+        raise ValueError("Use https, plain http only works for localhost")
     return url + "/"
 
 
