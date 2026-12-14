@@ -527,7 +527,7 @@ def opts(kind, req):
         flags.append("-p")
         if req.get("hideNames") and kind == "7z":
             flags.append("-mhe=on")
-        if req.get("aes") and kind == "zip":
+        if kind == "zip" and req.get("aes", True) is not False:
             flags.append("-mem=AES256")
     return flags
 

@@ -83,7 +83,7 @@ C.Popup {
     format.currentIndex = Math.max(0, format.find("7z")); compression.currentIndex = 0
     level.currentIndex = 0; method.currentIndex = 0; threads.value = 0
     password.clear(); repeatPassword.clear(); dictionary.currentIndex = 0; solid.currentIndex = 0
-    hideNames.checked = false; aes.checked = false
+    hideNames.checked = false; aes.checked = true
     output.text = suggestedStem
     open()
     if (which === "view") reload()

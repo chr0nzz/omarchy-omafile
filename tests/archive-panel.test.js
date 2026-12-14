@@ -98,3 +98,17 @@ test('reading an archive is forgotten once cancelled', () => {
   requests[0].handlers.onDone({ rows: [] });
   assert.equal(c.browser.statusText, '');
 });
+
+test('a new zip password is AES-256 unless unticked', () => {
+  const { c } = panel(['start']);
+  const box = (checked) => ({ checked, value: 0, currentIndex: 0, clear() {}, find: () => 0 });
+  Object.assign(c, {
+    format: box(), compression: box(), level: box(), method: box(), threads: box(), extractThreads: box(),
+    dictionary: box(), solid: box(), repeatPassword: box(), hideNames: box(true), aes: box(false),
+    output: { text: '' }, search: { text: '' }, destination: { text: '' },
+    dropLayers() {}, open() {}, reload() {},
+  });
+  c.start('create', [{ path: '/home/me/secret.txt', name: 'secret.txt', isDir: false, isLink: false }]);
+  assert.equal(c.aes.checked, true);
+  assert.equal(c.hideNames.checked, false);
+});

@@ -352,6 +352,18 @@ class ArchiveWorkflow(unittest.TestCase):
         self.assertEqual(["my-thesis.docx"], os.listdir(self.dest / "b"))
         self.assertEqual(["b", "c.txt", "d"], sorted(os.listdir(self.dest)))
 
+    def test_a_zip_password_uses_aes_unless_zipcrypto_is_asked_for(self):
+        source = self.file("secret.txt", "secret")
+        def methods():
+            listed = subprocess.run([self.exe, "l", "-slt", str(self.archive)], stdin=subprocess.DEVNULL,
+                                    capture_output=True, text=True).stdout
+            return [line.split()[2] for line in listed.splitlines() if line.startswith("Method = ")]
+        self.call("create", format="zip", sources=[source], password="test-only")
+        self.assertEqual(["AES-256"], methods())
+        self.archive = self.base / "legacy.zip"
+        self.call("create", format="zip", sources=[source], password="test-only", aes=False)
+        self.assertEqual(["ZipCrypto"], methods())
+
     def test_tar_dot_prefix(self):
         self.archive = self.base / "bundle.tar"
         with tarfile.open(self.archive, "w") as archive:
