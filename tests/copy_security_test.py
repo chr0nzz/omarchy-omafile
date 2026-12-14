@@ -415,6 +415,72 @@ print(json.dumps({"done": out[-1], "dest": sorted(os.listdir(sys.argv[4] + "/Fol
         self.assertEqual(sorted(os.listdir(self.path("shared", "Folder"))), ["download.pdf"])
 
 
+class OtherDriveInsideTests(CopyFixture):
+    def test_delete_stops_at_a_drive_mounted_inside_the_folder(self):
+        os.makedirs(self.path("shared", "Project", "cloud"))
+        with open(self.path("shared", "Project", "a.txt"), "w") as f:
+            f.write("a")
+        body = r'''
+with open(sys.argv[3] + "/cloud/keep.txt", "w") as f:
+    f.write("on the drive")
+helper.op_delete({"id": 1, "paths": [sys.argv[3]]})
+print(json.dumps({"result": out[-1]["results"][0], "drive": os.listdir(sys.argv[3] + "/cloud")}))
+'''
+        project = self.path("shared", "Project")
+        got = run_with_drives(self, [os.path.join(project, "cloud")], body, project)
+        self.assertEqual(got["drive"], ["keep.txt"], "nothing on the other drive is deleted")
+        self.assertFalse(got["result"]["ok"])
+        self.assertEqual(got["result"]["left"], [{"path": os.path.join(project, "cloud"), "message": "it is on another drive"}])
+        self.assertEqual(os.listdir(project), ["cloud"], "the rest is deleted")
+
+    def test_replacing_a_folder_stops_at_a_drive_mounted_inside_it(self):
+        os.makedirs(self.path("shared", "Dir"))
+        with open(self.path("shared", "Dir", "new.txt"), "w") as f:
+            f.write("new")
+        os.makedirs(self.path("dest", "Dir", "cloud"))
+        body = r'''
+with open(sys.argv[4] + "/Dir/cloud/keep.txt", "w") as f:
+    f.write("on the drive")
+helper.op_copy_move({"id": 1, "sources": [sys.argv[3]], "dest": sys.argv[4], "conflict": "overwrite"}, threading.Event(), True)
+print(json.dumps({"done": out[-1], "drive": os.listdir(sys.argv[4] + "/Dir/cloud")}))
+'''
+        got = run_with_drives(self, [self.path("dest", "Dir", "cloud")], body, self.path("shared", "Dir"), self.path("dest"))
+        self.assertEqual(got["drive"], ["keep.txt"])
+        self.assertEqual(len(got["done"]["errors"]), 1)
+        self.assertTrue(os.path.exists(self.path("shared", "Dir", "new.txt")), "the source stays when it cannot be placed")
+
+    def test_a_cross_drive_move_leaves_a_drive_mounted_inside_the_folder(self):
+        os.makedirs(self.path("shared", "Folder", "cloud"))
+        with open(self.path("shared", "Folder", "a.txt"), "w") as f:
+            f.write("a")
+        os.makedirs(self.path("usb"))
+        body = r'''
+with open(sys.argv[3] + "/cloud/keep.txt", "w") as f:
+    f.write("on the drive")
+helper.op_copy_move({"id": 1, "sources": [sys.argv[3]], "dest": sys.argv[4], "conflict": "ask"}, threading.Event(), True)
+print(json.dumps({"done": out[-1], "drive": os.listdir(sys.argv[3] + "/cloud"), "dest": sorted(os.listdir(sys.argv[4] + "/Folder"))}))
+'''
+        folder = self.path("shared", "Folder")
+        got = run_with_drives(self, [os.path.join(folder, "cloud"), self.path("usb")], body, folder, self.path("usb"))
+        self.assertEqual(got["drive"], ["keep.txt"], "the mounted drive is neither copied nor emptied")
+        self.assertEqual(got["dest"], ["a.txt"])
+        self.assertEqual(got["done"]["kept"], [{"path": os.path.join(folder, "cloud"), "message": "it is on another drive"}])
+
+    def test_delete_reports_what_it_could_not_remove(self):
+        if os.geteuid() == 0:
+            self.skipTest("root can remove anything")
+        os.makedirs(self.path("shared", "Project", "keep"))
+        for name in ("a.txt", "keep/b.txt"):
+            with open(self.path("shared", "Project", name), "w") as f:
+                f.write("x")
+        os.chmod(self.path("shared", "Project", "keep"), 0o500)
+        self.helper.op_delete({"id": 1, "paths": [self.path("shared", "Project")]})
+        result = self.out[-1]["results"][0]
+        self.assertFalse(result["ok"])
+        self.assertEqual([item["path"] for item in result["left"]], [self.path("shared", "Project", "keep", "b.txt")])
+        self.assertFalse(os.path.exists(self.path("shared", "Project", "a.txt")))
+
+
 class PlainCopyOs:
     def __init__(self, real, write_size):
         self.real = real

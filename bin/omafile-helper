@@ -568,13 +568,6 @@ def unique_name_at(dir_fd, name_bytes):
         n += 1
 
 
-def remove_at(dir_fd, name, existing):
-    if stat.S_ISDIR(existing.st_mode):
-        shutil.rmtree(name, dir_fd=dir_fd)
-    else:
-        os.unlink(name, dir_fd=dir_fd)
-
-
 def temp_name_at(dst_fd):
     while True:
         candidate = to_bytes(".omafile-part-%s" % os.urandom(6).hex())
@@ -617,6 +610,94 @@ def remove_empty_dir(dir_fd, name, lst, shown, left):
         busy = e.errno in (errno.ENOTEMPTY, errno.EEXIST)
         note_left(left, shown, "new items appeared in it" if busy else (e.strerror or str(e)))
         return False
+
+
+def unlink_leaf(dir_fd, name, shown, left):
+    try:
+        os.unlink(name, dir_fd=dir_fd)
+        return True
+    except FileNotFoundError:
+        return True
+    except OSError as e:
+        note_left(left, shown, e.strerror or str(e))
+        return False
+
+
+def removal_frame(dir_fd, name, lst, shown, left):
+    try:
+        fd = open_checked(dir_fd, name, lst, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError as e:
+        note_left(left, shown, e.strerror or str(e))
+        return None
+    try:
+        names = [os.fsencode(n) for n in os.listdir(fd)]
+    except OSError as e:
+        os.close(fd)
+        note_left(left, shown, e.strerror or str(e))
+        return None
+    return {"fd": fd, "names": names, "parent": dir_fd, "name": name, "lst": lst, "path": shown, "clean": True}
+
+
+def remove_tree_at(dir_fd, name, lst, dev, shown, left, cancel_event=None):
+    if lst.st_dev != dev:
+        note_left(left, shown, OTHER_DRIVE)
+        return False
+    if not stat.S_ISDIR(lst.st_mode):
+        return unlink_leaf(dir_fd, name, shown, left)
+    first = removal_frame(dir_fd, name, lst, shown, left)
+    if first is None:
+        return False
+    frames = [first]
+    try:
+        while True:
+            if cancel_event is not None and cancel_event.is_set():
+                raise Cancelled()
+            frame = frames[-1]
+            if frame["names"]:
+                child = frame["names"].pop()
+                child_path = os.path.join(frame["path"], child)
+                try:
+                    clst = os.lstat(child, dir_fd=frame["fd"])
+                except FileNotFoundError:
+                    continue
+                except OSError as e:
+                    note_left(left, child_path, e.strerror or str(e))
+                    frame["clean"] = False
+                    continue
+                if clst.st_dev != dev:
+                    note_left(left, child_path, OTHER_DRIVE)
+                    frame["clean"] = False
+                elif stat.S_ISDIR(clst.st_mode):
+                    nxt = removal_frame(frame["fd"], child, clst, child_path, left)
+                    if nxt is None:
+                        frame["clean"] = False
+                    else:
+                        frames.append(nxt)
+                elif not unlink_leaf(frame["fd"], child, child_path, left):
+                    frame["clean"] = False
+                continue
+            frames.pop()
+            os.close(frame["fd"])
+            gone = frame["clean"] and remove_empty_dir(frame["parent"], frame["name"], frame["lst"], frame["path"], left)
+            if not frames:
+                return gone
+            if not gone:
+                frames[-1]["clean"] = False
+    finally:
+        for frame in frames:
+            os.close(frame["fd"])
+
+
+def left_message(left, fallback):
+    if not left:
+        return fallback
+    first = left[0]
+    text = first["path"] + ": " + first["message"]
+    if len(left) == 1:
+        return text
+    if len(left) >= LEFT_LIMIT:
+        return text + ", and more"
+    return "%s, and %d more" % (text, len(left) - 1)
 
 
 PATH_OPEN_FLAGS = os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC
@@ -965,7 +1046,9 @@ class CopyJob:
             try:
                 if over_folder and inside_or_same(real_dir(src_fd), os.path.join(real_dir(dst_fd), dst_name)):
                     raise OSError(errno.EINVAL, "the folder being replaced holds this item")
-                remove_at(dst_fd, dst_name, existing)
+                left = []
+                if not remove_tree_at(dst_fd, dst_name, existing, os.fstat(dst_fd).st_dev, dst_path, left, self.cancel_event):
+                    raise OSError(errno.ENOTEMPTY, "could not remove what it replaces: " + left_message(left, ""))
             except OSError as e:
                 self.fail(src_path, e)
                 return None, False, False
@@ -1485,16 +1568,18 @@ def op_delete(req):
     files_dirs = [None]
     for p in paths:
         try:
+            left = []
             pfd, name = open_parent_safely(to_bytes(p))
             try:
                 lst = os.lstat(name, dir_fd=pfd)
-                if stat.S_ISDIR(lst.st_mode):
-                    shutil.rmtree(name, dir_fd=pfd)
-                else:
-                    os.unlink(name, dir_fd=pfd)
-                info_dir = trash_info_dir_for(pfd, files_dirs)
+                gone = remove_tree_at(pfd, name, lst, os.fstat(pfd).st_dev, to_bytes(p).rstrip(b"/"), left)
+                info_dir = trash_info_dir_for(pfd, files_dirs) if gone else None
             finally:
                 os.close(pfd)
+            if not gone:
+                results.append({"path": p, "ok": False, "message": left_message(left, "it could not be deleted"),
+                                "left": left})
+                continue
             if info_dir is not None:
                 try:
                     ifd = open_dir_safely(info_dir)
