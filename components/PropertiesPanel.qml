@@ -19,7 +19,7 @@ Column {
   property string openerMime: ""
   property string openerHandler: ""
 
-  signal applied()
+  signal applied(string path, var settled)
 
   readonly property real labelWidth: Style.space(100)
   readonly property color fg: Color.popups.text
@@ -205,6 +205,7 @@ Column {
   }
 
   function chooseOwner(name) {
+    if (busy) return
     errorText = ""
     inheritNotice = ""
     ownerMenuOpen = false
@@ -213,6 +214,7 @@ Column {
   }
 
   function chooseGroup(name) {
+    if (busy) return
     errorText = ""
     inheritNotice = ""
     groupMenuOpen = false
@@ -266,20 +268,26 @@ Column {
   }
 
   function acceptConfirm() {
+    if (busy) return
     confirmOpen = false
     apply()
   }
 
   function cancelConfirm() {
+    if (busy) return
     confirmOpen = false
     resetEdits()
     errorText = ""
   }
 
-  function fail(m) {
-    busy = false
-    errorText = String((m && m.message) || (m && m.code) || "Could not apply the change")
-    applied()
+  function revert() {
+    if (busy) return
+    resetEdits()
+    errorText = ""
+  }
+
+  function reasonOf(m) {
+    return String((m && m.message) || (m && m.code) || "Could not apply the change")
   }
 
   function withNote(reason, note) {
@@ -289,45 +297,53 @@ Column {
 
   function apply() {
     if (!service || !entry || !held || busy || reading || !dirty) return
+    var job = {
+      service: service,
+      path: String(entry.path),
+      pin: String(info.pin),
+      owner: ownerDirty ? editOwner : "",
+      group: groupDirty ? editGroup : "",
+      ownerDirty: ownerDirty,
+      groupDirty: groupDirty,
+      privileged: authNeeded,
+      tree: recursive && entry.isDir === true && !authNeeded,
+      change: modeDirty ? Model.modeChange(originalBits, editBits) : null
+    }
     busy = true
     errorText = ""
-    var path = entry.path
-    var pin = String(info.pin)
-    var privileged = authNeeded
-    var tree = recursive && entry.isDir && !privileged
     var written = null
-    var finish = function () {
-      busy = false
-      applied()
+    var settle = function (message) {
+      panel.errorText = message || ""
+      panel.applied(job.path, function () { panel.busy = false })
     }
+    var failed = function (m) { settle(panel.reasonOf(m)) }
     var ownerFailed = function (m) {
       if (written === null) {
-        panel.fail(m)
+        failed(m)
         return
       }
-      var reason = (m && m.message) || (m && m.code) || ""
-      if (tree) {
-        panel.fail({ message: panel.withNote(reason, "The permission bits were already written.") })
+      var reason = panel.reasonOf(m)
+      if (job.tree) {
+        settle(panel.withNote(reason, "The permission bits were already written."))
         return
       }
-      service.changeMode(path, written.clear, written.set, false, pin, true,
-        function () { panel.fail({ message: panel.withNote(reason, "The permission bits were put back.") }) },
-        function () { panel.fail({ message: panel.withNote(reason, "The permission bits were written and could not be put back.") }) })
+      job.service.changeMode(job.path, written.clear, written.set, false, job.pin, true,
+        function () { settle(panel.withNote(reason, "The permission bits were put back.")) },
+        function () { settle(panel.withNote(reason, "The permission bits were written and could not be put back.")) })
     }
     var changeOwnerNow = function () {
-      if (!groupDirty && !ownerDirty) {
-        finish()
+      if (!job.ownerDirty && !job.groupDirty) {
+        settle("")
         return
       }
-      service.changeOwner(path, ownerDirty ? editOwner : "", groupDirty ? editGroup : "",
-        tree, privileged, pin, finish, ownerFailed)
+      job.service.changeOwner(job.path, job.owner, job.group, job.tree, job.privileged, job.pin,
+        function () { settle("") }, ownerFailed)
     }
-    if (modeDirty) {
-      var change = Model.modeChange(originalBits, editBits)
-      service.changeMode(path, change.set, change.clear, tree, pin, false, function () {
-        written = change
+    if (job.change !== null) {
+      job.service.changeMode(job.path, job.change.set, job.change.clear, job.tree, job.pin, false, function () {
+        written = job.change
         changeOwnerNow()
-      }, panel.fail)
+      }, failed)
     } else changeOwnerNow()
   }
 
@@ -601,6 +617,8 @@ Column {
         id: ownerChangeButton
         objectName: "ownerChangeButton"
         visible: panel.ownerChangeEnabled
+        enabled: !panel.busy
+        opacity: enabled ? 1 : 0.4
         anchors.verticalCenter: parent.verticalCenter
         text: panel.ownerMenuOpen ? "Close" : "Change"
         bordered: true
@@ -626,6 +644,7 @@ Column {
     ChoiceList {
       objectName: "ownerChoices"
       width: parent.width
+      enabled: !panel.busy
       guard: panel.pathGuarded
       visible: panel.ownerMenuOpen
       options: panel.ownerMenuOpen ? panel.ownerOptions() : []
@@ -666,6 +685,8 @@ Column {
         id: groupChangeButton
         objectName: "groupChangeButton"
         visible: panel.groupChangeEnabled
+        enabled: !panel.busy
+        opacity: enabled ? 1 : 0.4
         anchors.verticalCenter: parent.verticalCenter
         text: panel.groupMenuOpen ? "Close" : "Change"
         bordered: true
@@ -691,6 +712,7 @@ Column {
     ChoiceList {
       objectName: "groupChoices"
       width: parent.width
+      enabled: !panel.busy
       guard: panel.pathGuarded
       visible: panel.groupMenuOpen
       options: panel.groupMenuOpen ? panel.groupOptions() : []
@@ -811,8 +833,8 @@ Column {
 
               MouseArea {
                 anchors.fill: parent
-                enabled: panel.canChmod
-                cursorShape: panel.canChmod ? Qt.PointingHandCursor : Qt.ArrowCursor
+                enabled: panel.canChmod && !panel.busy
+                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                 onClicked: panel.toggleBit(matrixRow.index, cell.index)
               }
             }
@@ -896,8 +918,8 @@ Column {
 
             MouseArea {
               anchors.fill: parent
-              enabled: panel.canChmod
-              cursorShape: panel.canChmod ? Qt.PointingHandCursor : Qt.ArrowCursor
+              enabled: panel.canChmod && !panel.busy
+              cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
               onClicked: panel.toggleSpecial(specialCell.bit)
             }
           }
@@ -935,6 +957,8 @@ Column {
       text: "Inherit from"
       bordered: true
       visible: !panel.isLink
+      enabled: !panel.busy
+      opacity: enabled ? 1 : 0.4
       onClicked: {
         panel.inheritOpen = !panel.inheritOpen
         if (panel.inheritOpen) Qt.callLater(function () { inheritPathField.forceActiveFocus() })
@@ -957,6 +981,8 @@ Column {
           anchors.verticalCenter: parent.verticalCenter
           text: panel.reading ? "Reading" : "Use"
           bordered: true
+          enabled: !panel.busy
+          opacity: enabled ? 1 : 0.4
           onClicked: panel.inheritFrom()
         }
 
@@ -967,6 +993,7 @@ Column {
           anchors.right: inheritUseButton.left
           anchors.rightMargin: Style.space(10)
           anchors.verticalCenter: parent.verticalCenter
+          enabled: !panel.busy
           placeholderText: "Absolute path to copy permissions from"
           onAccepted: panel.inheritFrom()
           Keys.onEscapePressed: panel.inheritOpen = false
@@ -1016,10 +1043,12 @@ Column {
       objectName: "recursiveToggle"
       width: parent.width
       visible: panel.canChmod && panel.entry !== null && panel.entry.isDir && !panel.authNeeded
+      enabled: !panel.busy
+      opacity: enabled ? 1 : 0.4
       label: "Apply to enclosed items"
       description: "Also change everything inside this folder"
       checked: panel.recursive
-      onClicked: panel.recursive = !panel.recursive
+      onClicked: if (!panel.busy) panel.recursive = !panel.recursive
     }
 
     Text {
@@ -1080,6 +1109,7 @@ Column {
       Button {
         objectName: "confirmYes"
         text: panel.busy ? "Applying" : "Yes"
+        enabled: !panel.busy
         bordered: true
         selected: true
         onClicked: panel.acceptConfirm()
@@ -1088,6 +1118,8 @@ Column {
       Button {
         objectName: "confirmCancel"
         text: "Cancel"
+        enabled: !panel.busy
+        opacity: enabled ? 1 : 0.4
         bordered: true
         foreground: Color.urgent
         onClicked: panel.cancelConfirm()
@@ -1113,17 +1145,18 @@ Column {
       Button {
         objectName: "applyPermissions"
         text: panel.busy ? "Applying" : "Apply"
+        enabled: !panel.busy
         bordered: true
         onClicked: panel.apply()
       }
 
       Button {
+        objectName: "revertPermissions"
         text: "Revert"
+        enabled: !panel.busy
+        opacity: enabled ? 1 : 0.4
         bordered: true
-        onClicked: {
-          panel.resetEdits()
-          panel.errorText = ""
-        }
+        onClicked: panel.revert()
       }
     }
   }

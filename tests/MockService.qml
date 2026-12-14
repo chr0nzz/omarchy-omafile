@@ -170,20 +170,29 @@ QtObject {
   function setOpener(mime, handler, onDone, onError) { record("setOpener", [mime, handler]); if (onDone) onDone({}) }
   property var modeResult: ({})
   property var modeHolds: []
+  property bool holdChanges: false
+  property var heldChanges: []
+  function holdChange(onDone, onError) {
+    var next = heldChanges.slice()
+    next.push({ done: function (m) { if (onDone) onDone(m || {}) }, fail: function (m) { if (onError) onError(m) } })
+    heldChanges = next
+  }
   function changeMode(path, setBits, clearBits, recursive, pin, restore, onDone, onError) {
     record("changeMode", [path, setBits, clearBits, recursive])
     var holds = modeHolds.slice()
     holds.push({ pin: String(pin || ""), restore: restore === true })
     modeHolds = holds
-    if (modeResult.code && onError) onError(modeResult)
-    else if (onDone) onDone({})
+    if (holdChanges) holdChange(onDone, onError)
+    else if (modeResult.code && onError) onError(modeResult)
+    else if (onDone) onDone(modeResult.done || {})
   }
   property var ownerResult: ({})
   property string ownerPin: ""
   function changeOwner(path, owner, group, recursive, privileged, pin, onDone, onError) {
     record("changeOwner", [path, owner, group, recursive, privileged === true])
     ownerPin = String(pin || "")
-    if (ownerResult.code && onError) onError(ownerResult)
+    if (holdChanges) holdChange(onDone, onError)
+    else if (ownerResult.code && onError) onError(ownerResult)
     else if (onDone) onDone({})
   }
   function beginTransfer(op, sources, dest, conflict) { record("beginTransfer", [op, sources, dest, conflict]); return 1 }

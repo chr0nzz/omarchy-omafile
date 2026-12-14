@@ -3571,6 +3571,103 @@ ShellRoot {
         browser.closeDialog()
       }
 
+      function test_9zn_aChangeLandsAsConfirmedAndHoldsTheDialog() {
+        waitRows()
+        mock.statItems = {
+          "/tmp/alpha.yml": { kind: "f", size: 30, mtime: 300, atime: 300, ctime: 300,
+            mode: 33188, uid: 1000, gid: 1000, owner: "me", group: "me", mime: "text/yaml" },
+          "/tmp/beta.png": { kind: "f", size: 40, mtime: 300, atime: 300, ctime: 300,
+            mode: 33152, uid: 1000, gid: 1000, owner: "me", group: "me", mime: "image/png" }
+        }
+        mock.identityInfo = { uid: 1000, user: "me", groups: ["me", "wheel"], root: false,
+          allUsers: ["daemon", "me", "root"], allGroups: ["me", "nogroup", "users", "wheel"] }
+        mock.calls = []
+        browser.propsIdentity = null
+        var alphaIndex = -1
+        var betaIndex = -1
+        for (var r = 0; r < pane().rows.length; r++) {
+          if (pane().rows[r][0] === "alpha.yml") alphaIndex = r
+          if (pane().rows[r][0] === "beta.png") betaIndex = r
+        }
+        pane().setCursor(alphaIndex, false, false)
+        browser.showProperties(pane().cursorEntry())
+        tryVerify(function () { return browser.propsInfo !== null && browser.propsIdentity !== null }, 3000)
+        wait(200)
+        mouseClick(findChild(browser, "securityTab"))
+        wait(200)
+        var mode = findChild(browser, "modeText")
+        var boxes = []
+        function collect(item) {
+          if (item.objectName === "permBox") boxes.push(item)
+          for (var i = 0; i < item.children.length; i++) collect(item.children[i])
+        }
+        collect(findChild(browser, "dialogCard"))
+        mouseClick(boxes[0])
+        tryVerify(function () { return mode.text.indexOf("0244") === 0 }, 3000)
+        mouseClick(findChild(browser, "groupChangeButton"))
+        wait(300)
+        tryVerify(function () { return findChild(browser, "groupChoices").visible }, 3000)
+        mouseClick(findChild(browser, "choice-wheel"))
+        wait(300)
+        tryVerify(function () { return findChild(browser, "confirmQuestion").visible }, 3000)
+        var shown = browser.propsInfo.pin
+        var panel = findChild(browser, "propsPanel")
+        mock.calls = []
+        mock.heldChanges = []
+        mock.holdChanges = true
+        mouseClick(findChild(browser, "confirmYes"))
+        compare(mock.heldChanges.length, 1, "the bits are being written")
+        verify(panel.busy)
+        compare(findChild(browser, "applyPermissions").text, "Applying")
+        verify(!findChild(browser, "applyPermissions").enabled)
+        panel.chooseGroup("me")
+        compare(panel.editGroup, "wheel", "the group cannot be changed while the change runs")
+        mouseClick(findChild(browser, "groupChangeButton"))
+        wait(200)
+        verify(!findChild(browser, "groupChoices").visible, "nor its list opened")
+        mouseClick(boxes[1])
+        wait(100)
+        verify(mode.text.indexOf("0244") === 0, "nor the bits")
+        verify(!findChild(browser, "inheritButton").enabled, "nor Inherit from")
+        browser.closeDialog()
+        compare(browser.dialogMode, "properties", "the dialog stays while the change runs")
+        keyClick(Qt.Key_Escape)
+        compare(browser.dialogMode, "properties", "Escape waits too")
+        mouseClick(findChild(browser, "dialogConfirmButton"))
+        compare(browser.dialogMode, "properties", "and Close")
+        pane().setCursor(betaIndex, false, false)
+        browser.showProperties(pane().cursorEntry())
+        compare(browser.dialogPayload.path, "/tmp/alpha.yml", "another item waits for the change to finish")
+        browser.showDialog("settings", "Settings", "", null)
+        compare(browser.dialogMode, "properties")
+        compare(mock.called("unpin"), null, "the held item is kept for the whole change")
+        panel.editGroup = "users"
+        mock.heldChanges[0].done()
+        compare(mock.heldChanges.length, 2, "then the group")
+        compare(mock.called("changeOwner").args, ["/tmp/alpha.yml", "", "wheel", false, false],
+          "the group that was confirmed is the one sent")
+        compare(mock.ownerPin, shown, "to the item that was confirmed")
+        mock.heldStats = []
+        mock.holdPinnedStats = true
+        mock.heldChanges[1].done()
+        compare(mock.heldStats.length, 1, "the details are asked for again")
+        verify(panel.busy, "and the panel waits for them")
+        mouseClick(findChild(browser, "applyPermissions"))
+        compare(mock.calls.filter(function (c) { return c.name === "changeMode" }).length, 1, "so nothing is sent twice")
+        browser.closeDialog()
+        compare(browser.dialogMode, "properties")
+        mock.holdChanges = false
+        mock.holdPinnedStats = false
+        mock.releaseHeldStat(0)
+        verify(!panel.busy, "the new details end the change")
+        verify(browser.propsInfo.pin !== shown, "Properties holds the item again")
+        compare(mock.called("unpin").args[0], shown, "and lets go of the one the change used")
+        mock.heldStats = []
+        mock.heldChanges = []
+        browser.closeDialog()
+        compare(browser.dialogMode, "")
+      }
+
       function test_8b_pickSaveNamesStayInTheFolder() {
         mock.calls = []
         browser.pickerRequest = { mode: "save", result: "/run/u.json", currentFolder: "/tmp", currentName: "x.txt" }

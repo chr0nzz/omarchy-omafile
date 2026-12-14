@@ -667,6 +667,7 @@ Item {
     completePick(pick.multiple ? files : [files[0]])
   }
   function showDialog(mode, title, value, payload) {
+    if (propsApplying) return
     if (dialogMode === "unlock") forgetUnlock()
     if (mode === "settings") {
       editorOwnTyping = false
@@ -726,6 +727,7 @@ Item {
     unlockFailed = false
   }
   function closeDialog() {
+    if (propsApplying) return
     if (dialogMode === "properties") {
       stopUsageScan()
       releasePropsPin()
@@ -2132,19 +2134,22 @@ Item {
       root.statusText = "Could not change the default application"
     })
   }
-  function refreshPropsInfo(path) {
+  readonly property bool propsApplying: dialogMode === "properties" && propsPanel.busy
+  function refreshPropsInfo(path, settled) {
     var generation = ++propsGeneration
     service.statPaths([path], function (items) {
       var item = items && items.length > 0 ? items[0] : null
-      if (!item) return
-      if (generation !== root.propsGeneration || root.dialogMode !== "properties" || !root.dialogPayload
-          || root.dialogPayload.path !== path) {
+      if (item && (generation !== root.propsGeneration || root.dialogMode !== "properties" || !root.dialogPayload
+          || root.dialogPayload.path !== path)) {
         if (item.pin) service.unpin(item.pin)
-        return
+      } else if (item) {
+        root.releasePropsPin()
+        root.propsInfo = item
       }
-      root.releasePropsPin()
-      root.propsInfo = item
-    }, true)
+      if (settled) settled()
+    }, true, function () {
+      if (settled) settled()
+    })
   }
   function releasePropsPin() {
     if (!propsInfo || !propsInfo.pin) return
@@ -2156,7 +2161,7 @@ Item {
     propsDuId = 0
   }
   function showProperties(entry) {
-    if (!entry || !pickAllows("properties")) return
+    if (!entry || !pickAllows("properties") || propsApplying) return
     stopUsageScan()
     releasePropsPin()
     propsInfo = null
@@ -5034,7 +5039,7 @@ Item {
               openerMime: root.propsOpenerMime
               openerHandler: root.propsOpenerHandler
               onOpenerChosen: function (handler) { root.chooseOpener(handler) }
-              onApplied: if (root.dialogPayload) root.refreshPropsInfo(root.dialogPayload.path)
+              onApplied: function (path, settled) { root.refreshPropsInfo(path, settled) }
             }
           }
 
@@ -5102,7 +5107,7 @@ Item {
             Button {
               objectName: "dialogConfirmButton"
               enabled: (root.dialogMode !== "openwith" || root.appChoiceReady)
-                && (root.dialogMode !== "unlock" || !root.unlockBusy)
+                && (root.dialogMode !== "unlock" || !root.unlockBusy) && !root.propsApplying
               opacity: enabled ? 1 : 0.4
               text: root.isReadOnlyDialog() ? "Close"
                 : (root.dialogMode === "connect" ? "Connect"
