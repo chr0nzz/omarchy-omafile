@@ -2,15 +2,34 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"bin"))
 import linkoding as link
+
+
+def alive(pid):
+    try:
+        with open("/proc/%d/stat" % pid) as stat:
+            return stat.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return False
+
+
+def wait_for(path, timeout=10):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if path.exists() and path.read_text().strip():
+            return path.read_text().strip()
+        time.sleep(0.05)
+    raise AssertionError("%s never appeared" % path)
 
 
 class Linkoding(unittest.TestCase):
@@ -77,9 +96,76 @@ class Linkoding(unittest.TestCase):
             link.dispatch("safe", 3, attempt)
         self.assertEqual(attempt.call_count, 1)
 
+    def fake_runtime(self, directory, body):
+        runtime = Path(directory) / "runtime"
+        runtime.write_text("#!/bin/sh\n" + body)
+        runtime.chmod(0o700)
+        return str(runtime)
+
     def request(self, directory, name="notes.md"):
         return dict(path=str(Path(directory) / name), mode="safe", variant="v3",
                     linkBase="example.com/ln/", makeBase="example.com/mk/")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux process control required")
+    def test_cancel_stops_the_worker_and_everything_it_started(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pids = Path(directory) / "pids"
+            runtime = self.fake_runtime(directory, 'sleep 60 & echo "$$ $!" > "%s"\nwait\n' % pids)
+            source = Path(directory) / "notes.md"
+            source.write_text("# Notes")
+            event = threading.Event()
+            failure = []
+            def run():
+                with source.open("rb") as opened:
+                    try:
+                        link.encode(self.request(directory), {"PATH": os.defpath}, runtime, opened.fileno(), event)
+                    except InterruptedError as e:
+                        failure.append(e)
+            worker = threading.Thread(target=run)
+            worker.start()
+            shell, child = map(int, wait_for(pids).split())
+            started = time.monotonic()
+            event.set()
+            worker.join(5)
+            self.assertFalse(worker.is_alive())
+            self.assertLess(time.monotonic() - started, 2)
+            self.assertEqual(len(failure), 1)
+            deadline = time.monotonic() + 5
+            while (alive(shell) or alive(child)) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertFalse(alive(shell))
+            self.assertFalse(alive(child))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux process control required")
+    def test_worker_dies_with_the_helper_and_has_its_own_limits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pid = Path(directory) / "pid"
+            limits = Path(directory) / "limits"
+            runtime = self.fake_runtime(directory, 'cat /proc/self/limits > "%s"\necho $$ > "%s"\nexec sleep 60\n'
+                                        % (limits, pid))
+            (Path(directory) / "notes.md").write_text("# Notes")
+            script = ("import sys, threading\nsys.path.insert(0, sys.argv[1])\nimport linkoding\n"
+                      "with open(sys.argv[3], 'rb') as f:\n"
+                      "    linkoding.encode(dict(path=sys.argv[3], mode='safe', variant='v3', linkBase='a.example',"
+                      " makeBase='b.example'), {'PATH': '/usr/bin:/bin'}, sys.argv[2], f.fileno(), threading.Event())\n")
+            helper = subprocess.Popen([sys.executable, "-I", "-c", script, str(link.WORKER.parents[1]), runtime,
+                                       str(Path(directory) / "notes.md")], stderr=subprocess.DEVNULL)
+            try:
+                worker = int(wait_for(pid))
+                self.assertEqual(os.getsid(worker), worker)
+                cpu = next(line for line in limits.read_text().splitlines() if line.startswith("Max cpu time"))
+                self.assertEqual(cpu.split()[3:5], [str(link.CPU_LIMIT)] * 2)
+                helper.kill()
+                helper.wait(5)
+                deadline = time.monotonic() + 5
+                while alive(worker) and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertFalse(alive(worker))
+            finally:
+                helper.kill()
+                helper.wait(5)
+                if pid.exists() and alive(int(pid.read_text())):
+                    os.kill(int(pid.read_text()), signal.SIGKILL)
 
     def test_runtime_prefers_trusted_programs(self):
         self.assertEqual(link.trusted_runtime(lambda name: "/usr/bin/" + name), "/usr/bin/bun")

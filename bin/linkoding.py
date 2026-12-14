@@ -1,6 +1,9 @@
+import ctypes
 import json
 import os
 from pathlib import Path
+import resource
+import signal
 import stat
 import subprocess
 import threading
@@ -11,7 +14,10 @@ WORKER = Path(__file__).resolve().parent / "linkoding" / "worker.cjs"
 SLOTS = threading.BoundedSemaphore(12)
 CAP = 1_000_000
 LIMIT = 15
+CPU_LIMIT = 60
 OVERSIZE = "!oversize"
+PR_SET_PDEATHSIG = 1
+LIBC = ctypes.CDLL(None, use_errno=True)
 
 
 def base(value, default=""):
@@ -101,6 +107,25 @@ def trusted_runtime(trusted):
     raise ValueError("Install Bun or Node.js to use Linkoder")
 
 
+def confine(parent):
+    prctl = LIBC.prctl
+    option, kill, zero = ctypes.c_int(PR_SET_PDEATHSIG), ctypes.c_ulong(signal.SIGKILL), ctypes.c_ulong(0)
+    limit = (CPU_LIMIT, CPU_LIMIT)
+    def setup():
+        resource.setrlimit(resource.RLIMIT_CPU, limit)
+        if prctl(option, kill, zero, zero, zero) != 0 or os.getppid() != parent:
+            os._exit(127)
+    return setup
+
+
+def stop(proc):
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
+        proc.kill()
+    proc.wait()
+
+
 def encode(req, env, runtime, fd, event):
     variant, mode = req.get("variant"), req.get("mode")
     if mode not in ("safe", "rich", "make") or variant not in ("v1","v2","v3","v4"):
@@ -111,7 +136,8 @@ def encode(req, env, runtime, fd, event):
         check_cancelled(event)
         job = dict(flags, path="/proc/self/fd/%d" % fd, name=os.path.basename(req["path"]), makeBase=make)
         with subprocess.Popen([runtime, str(WORKER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, cwd=WORKER.parent, env=env, pass_fds=(fd,)) as proc:
+                              stderr=subprocess.PIPE, cwd=WORKER.parent, env=env, pass_fds=(fd,),
+                              start_new_session=True, preexec_fn=confine(os.getpid())) as proc:
             deadline = time.monotonic() + LIMIT
             data = json.dumps(job).encode("ascii")
             try:
@@ -127,7 +153,7 @@ def encode(req, env, runtime, fd, event):
                         data = None
             finally:
                 if proc.poll() is None:
-                    proc.kill()
+                    stop(proc)
             if proc.returncode:
                 raise RuntimeError(err.decode("utf-8", "replace").strip()[:1000] or "Encoder failed")
             return output.decode("utf-8").rstrip("\n")
