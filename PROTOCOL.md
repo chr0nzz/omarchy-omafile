@@ -672,14 +672,23 @@ tool's message. The temporary file is removed on failure.
 | Action | Request and reply |
 | --- | --- |
 | `probe`, `identify` | Check the installed `7zip` package and return writable `formats`, or recognize one regular file by content and return `readable`. |
-| `list`, `release` | List a virtual folder or search member paths within it. Returns `rows` (up to 256), `total`, `page`, `pages`, `folder`, `kind`, `protected` and `multipart`. Release drops the cached listing for that path. Neither operation extracts members. |
-| `create`, `add` | Give an absolute archive `path` and absolute `sources`. Create takes a writable `format` and optional `level`, `method`, `threads`, `dictionary`, `solid`, `password`, `hideNames` and `aes`. With `format: "tar"`, set `compression` to a codec from the probe's `streams` to compress the TAR. Use the codec itself as `format` to compress one file. Add places sources under `folder`; conflicts use the normal `resolve` handshake. A source that is itself a link is stored as its target; a link or special file met inside a walked folder is never followed, is left out, is listed in an `archiveWarning` and is counted in `skipped`, as is an entry whose name 7-Zip cannot address (a control character, or a path longer than 4096 characters or 512 folders); naming such a source directly is still refused. |
-| `extract`, `move` | Give an existing `dest`, optional `folder`, `password` and `threads` (0 = automatic, 1-256 = requested). Omit `members` to extract the folder contents, or pass full member names. For a whole compressed TAR, `tarMode: "file"` delivers the TAR itself; `"contents"` (the protocol default) unpacks its members. Set `extractHere` on whole-archive extraction for the file manager's grouped, uniquely named output. Move removes only explicitly selected, delivered members. Links and special members cannot be extracted. |
-| `openInside`, `closeInside` | Open a regular `member` and receive a `nested` handle and `writable` flag. Keep the original archive `path` when passing that handle to list, extract, move, open another layer or close it. A successful nested move returns `rewritten: true`. |
+| `list`, `release` | List a virtual folder or search member paths within it. Returns `rows` (up to 256), `total`, `page`, `pages`, `folder`, `kind`, `protected`, `multipart` and `identity`: the archive's `dev`, `ino`, `size` and `mtimeNs` as strings, those of the original archive for a `nested` handle. Release drops the cached listing for that path. Neither operation extracts members. |
+| `create`, `add` | Give an absolute archive `path` and absolute `sources`. Create takes a writable `format` and optional `level`, `method`, `threads`, `dictionary`, `solid`, `password`, `hideNames` and `aes` (zip: AES-256 unless `false`, which gives ZipCrypto). Add needs the `identity` from the last `list`. With `format: "tar"`, set `compression` to a codec from the probe's `streams` to compress the TAR. Use the codec itself as `format` to compress one file. Add places sources under `folder`; conflicts use the normal `resolve` handshake. A source that is itself a link is stored as its target; a link or special file met inside a walked folder is never followed, is left out, is listed in an `archiveWarning` and is counted in `skipped`, as is an entry whose name 7-Zip cannot address (a control character, or a path longer than 4096 characters or 512 folders); naming such a source directly is still refused. |
+| `extract`, `move` | Give an existing `dest`, optional `folder`, `password` and `threads` (0 = automatic, 1-256 = requested). Omit `members` to extract the folder contents, or pass full member names. For a whole compressed TAR, `tarMode: "file"` delivers the TAR itself; `"contents"` (the protocol default) unpacks its members. Set `extractHere` on whole-archive extraction for the file manager's grouped, uniquely named output. Each name in `members` is delivered as itself into `dest`, also when it sits below `folder`. Move needs the `identity` from the last `list` and removes only explicitly selected, delivered members. Links and special members cannot be extracted. |
+| `openInside`, `closeInside` | Open a regular `member` and receive a `nested` handle and `writable` flag. The working copy goes in `$XDG_RUNTIME_DIR/omafile-archives`, which must be yours with mode 0700. Keep the original archive `path` when passing that handle to list, extract, move, open another layer or close it. A successful nested move returns `rewritten: true`. |
 
-Operations run off the shell thread and support `cancel`. A password is passed through standard input, never in an argument or setting. Updates use a private working archive and replace the original only on success.
+Operations run off the shell thread and support `cancel`. A password is passed through standard input, never in an argument or setting. Updates use a private working archive and replace the original only on success, keeping its permission bits.
 
-An `archiveWarning` event includes the native or member diagnostic and a `seq`. Reply with `resolve` and `continue`, `continueAll` (this job only), or `cancel`. While 7-Zip writes an archive, `create` and `add` stream `progress` events with `percent` from 0 to 100 and the `current` file it is reading. Completed operations can return `warnings`, `nothingExtracted`, or `sourceRetained` when a partial move copied readable files but left the archive untouched.
+| Limit | Value |
+| --- | --- |
+| Members read by `list` and `add` | 100,000, counting inferred folders |
+| Members read by `extract`, `move` and `openInside` | 250,000, counting inferred folders |
+| Member name characters per listing | 67,108,864, counting inferred folders |
+| `warnings` per reply | 50 lines and 16,384 characters, each line cut to 2,048, then `(+N more warnings)` |
+
+An `archiveWarning` event includes the native or member diagnostic, cut to 2,048 characters, and a `seq`. Reply with `resolve` and `continue`, `continueAll` (this job only), or `cancel`. Member names 7-Zip cannot address and duplicate names each give one warning with the count and up to 8 names. While 7-Zip writes an archive, `create` and `add` stream `progress` events with `percent` from 0 to 100 and the `current` file it is reading. Completed operations can return `warnings`, `nothingExtracted`, or `sourceRetained` when a move delivered files but left the archive unchanged, with the reason in `warnings`.
+
+A `cancel` that arrives once a `move` has finished delivering files, or after `create`, `add` or a move replaced the archive, does not undo it: the reply is `done` with what happened. A `cancel` during delivery stops the copy with `ECANCELED`; files already delivered stay and the archive is unchanged. Errors: `ESTALE` when `identity` is missing or no longer matches the archive, `ECANCELED`, and `E7ZIP` with 7-Zip's message.
 
 ### transcode
 
@@ -721,7 +730,8 @@ A directory that does not exist is omitted.
 ```
 
 Cancels in-flight request `M`. The cancelled request terminates with
-`{"t": "error", "code": "ECANCELED"}`. Replies `done` on its own id.
+`{"t": "error", "code": "ECANCELED"}`, except a `sevenzip` change that has finished delivering
+files or replaced the archive, which replies `done` with what it did. Replies `done` on its own id.
 
 ### ping
 
