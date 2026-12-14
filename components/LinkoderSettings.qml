@@ -63,21 +63,14 @@ Column {
     color: Color.popups.text
     font.family: Style.font.family
     font.pixelSize: Style.font.caption
-    text: "Chromium Browsers can understand 1mil characters in the URL. These are made for sharing small (less than ~1mb) files, and/or pretty-viewing markdown."
-      + "\nLnKr is a static link previewer, along with MkIt."
-      + "\nThey are repo-agnostic forks of p2r3's ha.mr (link compressor) and convert.to.it (file converter). Both are static github pages sites."
-      + "\n\nYour own fork's LnKr can be made aware of MkIt's baseURL if choosing to self-host."
-      + "\nThey can be put on any subdomain or site of your own."
-      + "\n\nYou can host them yourself (fork both github project pages for link & make and turn pages on)."
-      + "\nOr, use the repositories' static pages, both github project page URLs remain completely static with no network-activity."
-      + "\n\nEven though these remain static html pages with no backend, entirely reliant on js, URLs may be cached by your browser, so just note that these only exist as a framework effectively designed for sharing non-private files with friends (essentially, they're no different than if you shared your friend base64 for a document). Therefore, it's important to note that whatever remains in history as a URL effectively is the raw bytes for a file, so be careful, as anything encoded carries these bytes in plaintext, and as such it's not meant for private documents."
-      + "\n\nChecked sha-hashes for the example configurations were last verified at 0a814e8 + 28842c9. BaseURLs are left intentionally not configured by default when enabling this feature."
-      + "\n\nEncoding runs locally any js runtime such as Bun or Node.js 18+. Open links with defaults to the system handler. Choose an installed application by name or desktop ID, or select Custom command for an executable and optional flags. The encoding framework passed as an argument. This setting only affects Linkoder. The source freely remains copyleft in this repository. Take a look at the upstream project's source-code here."
-      + "\n\nShift-click copies just the URL fragment. From the keyboard, choose a mode with Left or Right and press Enter or Shift+Enter."
-      + "\n\nClick link to attempt to open a rich viewer in the browser. safe opens an iframe with no network action, unlike the former which also tries to Preview html files. The last option, make, will attempt to open a base64+deflated share link with the file, keeping it in as little bytes as possible."
-      + "\n\nA link over 120,000 bytes is copied in full instead of opened, due to limitations of the linux kernel for piping to argv with over 125k bytes. So, rather than failing, a share hash-code will be copied to clipboard for manual entry. Likewise, for over 1m character links (1MB post-encoding), a timer explicitly prints the non-disruptive failure."
-      + "\n\nSource: github.com/CommanderTurtle/ln.kr"
+    text: "Encodes one file into a URL on this machine and opens it with the app above. The page at the Link or Make URL receives the file's content, and the link stays in browser history. Do not use it for private files."
+      + "\n\nlink renders Markdown and HTML and runs JavaScript. safe shows the text without rendering or running it. make opens a Make share link. Image, video, PDF and audio links load the file from the Make URL."
+      + "\n\nBoth URLs are empty by default and take https, or http only for localhost. Nothing checks what a viewer serves."
+      + "\n\nFiles over 4 MB are refused. A run over 15 seconds is retried with v4. Links over 120,000 bytes are copied instead of opened. Links over 1,000,000 bytes are retried as base64, then fail."
+      + "\n\nShift copies only the fragment. From the keyboard, Left or Right picks a mode and Enter opens it. The first Enter only picks safe."
+      + "\n\nNeeds Bun or Node.js. Omafile and the encoder are MIT."
+      + "\n\nSource: github.com/CommanderTurtle/linkoder"
+      + "\ngithub.com/CommanderTurtle/ln.kr"
       + "\ngithub.com/CommanderTurtle/mk.it"
-      + "\ngithub.com/CommanderTurtle/linkoder"
   }
 }

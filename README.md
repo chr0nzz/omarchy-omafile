@@ -125,68 +125,97 @@ Right click a picture or video, or several, and choose **Transcode…** to make 
 
 ### Sharing a file as a link
 
-Turn on **Settings > Linkoder** to add **link / safe / make** to a single file's menu. 
+Turn on **Settings > Linkoder** to add **link | safe | make** to the menu of a single file. Omafile encodes the file on this machine into the fragment of a URL, the part after `#`, then opens the URL.
 
-**Background:**
+The file's content is the link. Opening it gives the content to the viewer you configured: the browser fetches the viewer page, and its scripts read the fragment and can load other resources or make network requests. The link also stays in browser history and anything that syncs it. Do not use it for private files.
 
-Chromium Browsers can understand 1mil characters in the URL. These are made for sharing small (less than ~1mb) files, and/or pretty-viewing markdown.
-LnKr is a static link previewer, along with MkIt.
-They are repo-agnostic forks of p2r3's ha.mr (link compressor) and convert.to.it (file converter). Both are static github pages sites. 
+| Setting | What it does |
+| --- | --- |
+| Link URL | Viewer for link and safe, a deployment of [ln.kr](https://github.com/CommanderTurtle/ln.kr). Empty by default |
+| Make URL | Viewer for make, and the page image, video, PDF and audio links load the file from, a deployment of [mk.it](https://github.com/CommanderTurtle/mk.it). Empty by default |
+| Link codec | Text codec v1 to v4, v3 by default |
+| Open links with | System default (`gio open`), an installed app, or a custom command. The URL is the last argument |
 
-Your own fork's LnKr can be made aware of MkIt's baseURL if choosing to self-host.
-They can be put on any subdomain or site of your own.
+Both URLs take `https://`, or `http://` only for `localhost`, `127.0.0.0/8` and `::1`. Nothing checks what a viewer serves. ln.kr and mk.it are forks of p2r3's [ha.mr](https://github.com/p2r3/ha.mr) and [convert.to.it](https://github.com/p2r3/convert), and can be hosted on GitHub Pages or any static host.
 
-You can host them yourself (fork both github project pages for [link](https://github.com/CommanderTurtle/ln.kr) & [make](https://github.com/CommanderTurtle/mk.it) and turn pages on).
-Or, use the repositories' static pages, both github project page URLs remain completely static with no network-activity.
+| File | link | safe | make |
+| --- | --- | --- | --- |
+| Markdown | Rendered | Plain text | Make share link |
+| HTML, JavaScript | Rendered and run | Plain text | Make share link |
+| Other text and code | `.txt` and files without an extension as plain text, the rest in a Markdown code block | Plain text | Make share link |
+| Image, video | A viewer script that loads the file from the Make URL | The viewer script as plain text, the file is not shown | Make share link |
+| PDF, audio | A viewer that loads the file from the Make URL | Same as link | Make share link |
+| Archive | Its files combined into one rendered Markdown page | That page as plain text | That page as a Make share link |
 
-Even though these remain static html pages with no backend, entirely reliant on js, URLs may be cached by your browser, so just note that these only exist as a framework effectively designed for sharing non-private files with friends (essentially, they're no different than if you shared your friend base64 for a document). Therefore, it's important to note that whatever remains in history as a URL effectively is the raw bytes for a file, so be careful, as anything encoded carries these bytes in plaintext, and as such it's not meant for private documents.
+| Action | Result |
+| --- | --- |
+| Click link, safe or make | Encode the file and open the link |
+| Shift+click | Copy only the fragment |
+| Up or Down to the row, Left or Right to pick a mode, then Enter | Open the picked mode. With nothing picked, the first Enter, Left or Right only picks safe |
+| Shift+Enter | Copy only the fragment of the picked mode |
 
-Checked sha-hashes for the example configurations were last verified at 0a814e8 + 28842c9. BaseURLs are left intentionally not configured by default when enabling this feature.
+| Limit | What happens |
+| --- | --- |
+| Files over 4 MB | Refused before encoding |
+| 15 seconds per encoding run | The run is stopped. A v1 to v3 link is encoded again with v4 and the status bar says so. With v4 it fails with "Encoding took longer than 15 seconds" |
+| Links over 1,000,000 bytes | Encoded again as v3 base64, or as a Make share link for files that are not images, videos, PDFs or audio, and the status bar says so. Still too long, it fails with "Encoded link exceeds 1,000,000 bytes" |
+| Links over 120,000 bytes | Copied in full instead of opened, and the status bar says so. Linux limits one program argument to 131,072 bytes |
+| Two encodes at a time | A third waits up to 15 seconds for a free worker |
 
-**How it works:**
+Copied links and fragments are marked sensitive with `wl-copy --sensitive` when the installed `wl-copy` supports it, so clipboard history that honours the hint skips them.
 
-Encoding runs locally any js runtime such as Bun or Node.js 18+. **Open links with** defaults to the system handler. Choose an installed application by name or desktop ID, or select **Custom command** for an executable and optional flags. The encoding framework passed as an argument. This setting only affects Linkoder. Encoding comes from [CommanderTurtle/linkoder](https://github.com/CommanderTurtle/linkoder); what this repository commits, and under what terms, is spelled out at the end of this section.
+Encoding needs Bun or Node.js; the encoder targets Node.js 18. Omafile runs the first it finds:
 
-**How to use:**
+| Order | Runtime |
+| --- | --- |
+| 1 | `bun`, then `node`, in `/usr/bin`, `/bin` or `/usr/local/bin`: root owned, not a link, not writable by group or others |
+| 2 | The first `bun` or `node` on your `PATH`, run as that path so version manager shims such as mise work. Every folder on the way and every link target must belong to you or root and not be writable by group or others |
 
-Shift-click copies just the URL fragment. From the keyboard, choose a mode with Left or Right and press Enter or Shift+Enter.
+The encoder runs in its own session with your permissions. It stops when Omafile's helper stops or the job is cancelled, after 15 seconds, or after 60 seconds of CPU time.
 
-Click `link` to attempt to open a rich viewer in the browser. `safe` opens an iframe with no network action, unlike the former which also tries to Preview html files. The last option, `make`, will attempt to open a base64+deflated share link with the file, keeping it in as little bytes as possible.
+**What ships**
 
-A link over 120,000 bytes is copied in full instead of opened, due to limitations of the linux kernel for piping to argv with over 125k bytes. So, rather than failing, a share hash-code will be copied to clipboard for manual entry. Likewise, for over 1m character links (1MB post-encoding), a timer explicitly prints the non-disruptive failure.
+| File | What it is |
+| --- | --- |
+| `bin/linkoding/worker.cjs` | `dist/worker.cjs` of [CommanderTurtle/linkoder](https://github.com/CommanderTurtle/linkoder) at `768ae3ba4` |
+| `bin/linkoding/7zz.wasm` | 7-Zip 26.06 for WebAssembly: linkoder's committed `wasm/pkg/7zz.wasm` at `768ae3ba4`. Only archives use it |
+| `bin/linkoding/License.txt`, `bin/linkoding/unRarLicense.txt` | 7-Zip's licence and the unRAR licence, from linkoder's `wasm/pkg` at `768ae3ba4` |
+| `bin/linkoding/LICENSE` | The encoder's MIT licence, then the full licence of every third-party package in `worker.cjs` |
 
-**What ships:**
+`tests/tst_linkoder_build.sh` clones linkoder at `768ae3ba4`, runs `bun install --frozen-lockfile` and `bun build.mjs`, and checks:
 
-`bin/linkoding/worker.cjs` and `bin/linkoding/7zz.wasm` are the `dist/` artifacts of [CommanderTurtle/linkoder](https://github.com/CommanderTurtle/linkoder) at `768ae3ba4`, copied unchanged. That repository is AGPL-3.0 and grants the `dist/` it publishes to be relicensed under any open license applicable to AGPL, such as MIT, so long as the distribution says where it came from: `bin/linkoding/LICENSE` carries that notice and attribution for the bundled encoder, and Omafile itself stays MIT under the root `LICENSE`. The v1 through v4 codecs inside `worker.cjs` come from that same tree, whose viewer pages are the `ln.kr` and `mk.it` hashes noted above.
+| File | Check |
+| --- | --- |
+| `worker.cjs` | Rebuilt from source, byte for byte the committed file |
+| `7zz.wasm` | Byte for byte upstream's committed `wasm/pkg/7zz.wasm`. Not rebuilt: `build.mjs` copies it. Upstream's `wasm/VERSION` and `wasm/build.sh` record how it was built: the 7-Zip 26.06 source tarball with sha256 `a4e374c8f864f51df48c2cfd0e1413ec3b2ea030deae852d6a655402ebb61ac4`, and Emscripten 4.0.10 |
+| `License.txt`, `unRarLicense.txt` | Byte for byte upstream's |
 
-To rebuild both files from the pinned sources and compare them against what is committed, clone and cleanup included, run:
-
-```text
-tests/tst_linkoder_build.sh
-```
-
-The script clones linkoder at the commit it pins, runs `bun install --frozen-lockfile` and `bun build.mjs`, then checks the rebuilt files against the committed ones and against the hashes below, and removes the clone. It needs `bun`, and `test.yml` runs it on every push so the pair cannot drift. What is committed here hashes to:
+It needs `bun` and network access. `test.yml` runs it on every push. Expected hashes:
 
 ```text
 5cc7a0e14c3da529749443ee663f208565aaa26396d5a1f702565dba9b389a52  bin/linkoding/worker.cjs
 423e448df9da108db4807d443a729752651667e06477392fa16545b5277f7caa  bin/linkoding/7zz.wasm
 ```
 
-`bun build.mjs --verify` states those two hashes plus a digest over the encoder sources (`src 7cdfeee61afeea4dde23a0a37bd30aa10b5b3f206edabcae0ef7968d24ace423`). `7zz.wasm` is no longer a downloaded package either: linkoder's `wasm/build.sh` rebuilds it from the 7-Zip 26.06 source tarball pinned by sha256 (`a4e374c8f864f51df48c2cfd0e1413ec3b2ea030deae852d6a655402ebb61ac4`) with Emscripten 4.0.10, so every byte shipped here traces back to upstream source rather than to a registry tarball.
+**Licences**
 
-Notices for everything bundled into those two files, kept in this table instead of a separate text file:
+Omafile is MIT. linkoder is AGPL-3.0, and its README lets the `dist/` it publishes be relicensed under an open licence such as MIT when the source is named. `bin/linkoding/LICENSE` is that MIT licence. Source: [linkoder](https://github.com/CommanderTurtle/linkoder), [ln.kr](https://github.com/CommanderTurtle/ln.kr), [mk.it](https://github.com/CommanderTurtle/mk.it).
 
-| piece | licence | notice |
+| Bundled | Licence | Notice |
 | --- | --- | --- |
-| `7zz.wasm`, 7-Zip 26.06 built by linkoder from the upstream source tarball, and the WASM loader beside it | LGPL-2.1 with the unRAR restriction | 7-Zip Copyright (C) 1999-2026 Igor Pavlov; all copyrights to the original unRAR code are owned by Alexander Roshal |
-| `jszip` 3.10.2 | MIT or GPL-3.0-or-later, taken here as MIT | Copyright (c) 2009-2016 Stuart Knightley, David Duponchel, Franz Buchinger, António Afonso |
-| `pako` 3.0.3, and `pako` 1.0.11 inside jszip | MIT and Zlib | Copyright (C) 2014-2017 by Vitaly Puzrin and Andrei Tuputcyn |
+| `7zz.wasm` and its loader, 7-Zip 26.06 | LGPL-2.1-or-later with the unRAR restriction | 7-Zip Copyright (C) 1999-2026 Igor Pavlov; all copyrights to the original unRAR code are owned by Alexander Roshal. Full terms in `License.txt` and `unRarLicense.txt` |
+| [ha.mr](https://github.com/p2r3/ha.mr), the output alphabet of the v1 to v4 codecs | MIT | Copyright (c) 2026 p2r3 |
+| `pako` 3.0.3, `pako` 2.2.0 vendored in ln.kr, `pako` 1.0.11 inside jszip | MIT and Zlib | Copyright (C) 2014-2017 by Vitaly Puzrin and Andrei Tuputcyn; (C) 1995-2013 Jean-loup Gailly and Mark Adler |
+| `jszip` 3.10.2 | MIT or GPL-3.0-or-later, used under MIT | Copyright (c) 2009-2016 Stuart Knightley, David Duponchel, Franz Buchinger, António Afonso |
 | `mime` 4.1.2 | MIT | Copyright (c) 2023 Robert Kieffer |
 | `nanotar` 0.3.0 | MIT | Copyright (c) Pooya Parsa |
-| jszip's promise and stream chain: `lie` 3.3.0, `immediate` 3.0.6, `setimmediate` 1.0.5, `readable-stream` 2.3.8, `string_decoder` 1.1.1, `core-util-is` 1.0.3, `inherits` 2.0.4, `safe-buffer` 5.1.2, `util-deprecate` 1.0.2, `process-nextick-args` 2.0.1, `isarray` 1.0.0 | MIT | Copyright (c) 2014-2018 Calvin Metcalf, Jordan Harband; Copyright (c) 2012 Barnesandnoble.com, llc, Donavon West, Domenic Denicola, Brian Cavalier; Copyright Node.js contributors; Copyright (c) Isaac Z. Schlueter; Copyright (c) Feross Aboukhadijeh; Copyright (c) 2014 Nathan Rajlich; Copyright (c) 2015 Calvin Metcalf |
-| `esbuild` 0.28.2, used for bundling and shipping nothing | MIT | Copyright (c) 2020 Evan Wallace |
+| `lie` 3.3.0, `immediate` 3.0.6, `setimmediate` 1.0.5 | MIT | Copyright (c) 2014-2018 Calvin Metcalf, Jordan Harband; Copyright (c) 2012 Barnesandnoble.com, llc, Donavon West, Domenic Denicola, Brian Cavalier |
+| `readable-stream` 2.3.8, `string_decoder` 1.1.1, `core-util-is` 1.0.3 | MIT | Copyright Node.js contributors; Copyright Joyent, Inc. and other Node contributors |
+| `inherits` 2.0.4 | ISC | Copyright (c) Isaac Z. Schlueter |
+| `safe-buffer` 5.1.2, `util-deprecate` 1.0.2, `process-nextick-args` 2.0.1, `isarray` 1.0.0 | MIT | Copyright (c) Feross Aboukhadijeh; Copyright (c) 2014 Nathan Rajlich; Copyright (c) 2015 Calvin Metcalf; Copyright (c) 2013 Julian Gruber |
+| `esbuild` 0.28.2, its module helpers | MIT | Copyright (c) 2020 Evan Wallace |
 
-Each package's own terms live in its own repository and tarball. `jszip` 3.10.2 is its last release, which is why an older `pako` and `readable-stream` appear next to the pinned ones: the Make envelope deflates through `pako` 3, while jszip's zip internals use the copies they carry.
+The full licence texts are in `bin/linkoding/LICENSE`.
 
 ### Editing text
 
@@ -246,6 +275,8 @@ Bookmarks are shared with GNOME Files and the GTK file chooser: Omafile reads an
 Right click places, bookmarks and network entries for a menu: open here or in another tab or pane, copy the path, show properties, remove a bookmark, connect or disconnect a network share, or empty Trash. Drive controls remain provided by the upstream implementation.
 
 Recent lists the files you opened most recently, newest first, from the same history the rest of the desktop uses. Opening one goes straight to the file. There is no folder above it, so leave by picking a place or a bookmark.
+
+**Remove from Recent** forgets the selected items. **Clear Recent** removes every local file and folder from that shared history, `~/.local/share/recently-used.xbel` (or under `$XDG_DATA_HOME`), and clears Omafile's recent folders. Entries that are not local files stay. The files themselves are never touched.
 
 Unmounted partitions are listed greyed out, and clicking one mounts it through udisks and opens it. Right click a drive to open it, mount, unmount, eject or hide it. System mounts such as `/boot` can't be unmounted from here. Hover a drive and click the eye to hide it. Hidden drives come back from Settings.
 
@@ -518,7 +549,7 @@ Configure these keys through the Omarchy bar widget settings:
 | `editorChoice` | Open in editor: empty to ask the first time, `omarchy` for Omarchy's default, `omafile` for Omafile's own editor, `own` for `editor` |
 | `editor` | Editor command, used when `editorChoice` is `own` |
 | `lnkrEnabled` / `lnkrVariant` | Show Linkoder for individual files (off by default); choose codec v1 through v4 (default v3) |
-| `lnkrLinkBase` / `lnkrMakeBase` | Link and Make viewer bases. Empty until you set one, so nothing links out on its own. A trailing slash is optional |
+| `lnkrLinkBase` / `lnkrMakeBase` | Link and Make viewer bases. Empty until you set one, so nothing links out on its own. `https://`, or `http://` only for `localhost`, `127.0.0.0/8` and `::1`. A trailing slash is optional |
 | `lnkrLauncher` / `lnkrLauncherCommand` | Empty uses the system default; select an installed desktop app or a custom command in Settings > Linkoder |
 | `agent` | Command Open ... here runs in a terminal. Empty for your Omarchy default agent, then Claude Code |
 | `showTransferBadge` | Show a progress ring on the bar icon while a transfer runs |
