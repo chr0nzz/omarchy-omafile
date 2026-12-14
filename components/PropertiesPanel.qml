@@ -236,6 +236,10 @@ Column {
         panel.errorText = "Could not read " + Model.basename(source)
         return
       }
+      if ((Number(from.mode) & 61440) === 40960) {
+        panel.errorText = "That path is a link. Enter the path it points to instead"
+        return
+      }
       var copy = panel.templatedBits(from)
       if (panel.canChmod) {
         panel.editBits = copy.bits

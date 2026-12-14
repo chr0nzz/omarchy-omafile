@@ -3453,6 +3453,41 @@ ShellRoot {
         }
       }
 
+      function test_9zl_inheritRefusesALinkAsItsSource() {
+        waitRows()
+        mock.statItems = {
+          "/tmp/alpha.yml": { kind: "f", size: 30, mtime: 300, atime: 300, ctime: 300,
+            mode: 33188, uid: 1000, gid: 1000, owner: "me", group: "me", mime: "text/yaml" },
+          "/tmp/docs/link": { kind: "l", size: 10, mtime: 100, atime: 100, ctime: 100,
+            mode: 41471, uid: 1000, gid: 100, owner: "me", group: "wheel" }
+        }
+        mock.identityInfo = { uid: 1000, user: "me", groups: ["me", "wheel"], root: false,
+          allUsers: ["daemon", "me", "root"], allGroups: ["me", "nogroup", "users", "wheel"] }
+        mock.calls = []
+        browser.propsIdentity = null
+        pane().setCursor(0, false, false)
+        browser.showProperties(pane().cursorEntry())
+        tryVerify(function () { return browser.propsInfo !== null && browser.propsIdentity !== null }, 3000)
+        wait(200)
+        mouseClick(findChild(browser, "securityTab"))
+        wait(200)
+        mouseClick(findChild(browser, "inheritButton"))
+        var flick = findChild(browser, "propsFlick")
+        wait(200)
+        flick.contentY = Math.max(0, flick.contentHeight - flick.height)
+        wait(200)
+        var field = findChild(browser, "inheritPathField")
+        tryVerify(function () { return field.visible }, 3000)
+        field.text = "docs/link"
+        mouseClick(findChild(browser, "inheritUseButton"))
+        wait(300)
+        compare(findChild(browser, "propsPanel").errorText, "That path is a link. Enter the path it points to instead")
+        compare(findChild(browser, "modeText").text.indexOf("0644"), 0, "the link's own bits are not copied")
+        compare(findChild(browser, "groupValue").text, "me", "nor its group")
+        verify(!findChild(browser, "confirmQuestion").visible, "nothing waits to be applied")
+        browser.closeDialog()
+      }
+
       function test_8b_pickSaveNamesStayInTheFolder() {
         mock.calls = []
         browser.pickerRequest = { mode: "save", result: "/run/u.json", currentFolder: "/tmp", currentName: "x.txt" }
