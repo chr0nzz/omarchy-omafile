@@ -343,6 +343,13 @@ Item {
     if (token) sendOneWay({ op: "unpin", pin: String(token) })
   }
 
+  function folderGuard(path, onResult, onError) {
+    return request({ op: "guard", path: path }, {
+      onData: function (m) { if (m.t === "guard" && onResult) onResult(m) },
+      onError: function (m) { if (onError) onError(m) }
+    })
+  }
+
   function identity(onResult) {
     return request({ op: "identity" }, {
       onData: function (m) { if (m.t === "identity" && onResult) onResult(m) }

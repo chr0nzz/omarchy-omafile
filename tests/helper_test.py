@@ -722,6 +722,28 @@ class PrivilegedOwnershipTests(HelperTestCase):
             self.assertEqual(err["message"], "a link is not changed here, open its target instead")
         self.assertFalse(os.path.exists(self.log), "pkexec was never asked")
 
+    def guard(self, target):
+        msgs = self.helper.call({"id": self.next_id(), "op": "guard", "path": target})
+        self.assertEqual(self.terminal(msgs)["t"], "done", msgs)
+        return [m for m in msgs if m["t"] == "guard"][0]["folder"]
+
+    def test_the_folder_guard_names_the_first_folder_others_can_change(self):
+        os.makedirs(self.path("open", "inner"))
+        target = self.file("open/inner/mine.txt")
+        self.assertIsNone(self.guard(target))
+        os.chmod(self.path("open"), 0o777)
+        self.assertEqual(self.guard(target), os.path.realpath(self.path("open")))
+        os.chmod(self.path("open"), 0o1777)
+        self.assertIsNone(self.guard(target), "a sticky folder is one we control")
+
+    def test_the_folder_guard_checks_the_folders_a_link_leads_through(self):
+        os.makedirs(self.path("shared"))
+        self.file("shared/mine.txt")
+        os.symlink(self.path("shared"), self.path("via"))
+        os.chmod(self.path("shared"), 0o777)
+        self.assertEqual(self.guard(self.path("via", "mine.txt")), os.path.realpath(self.path("shared")))
+        os.chmod(self.path("shared"), 0o755)
+        self.assertIsNone(self.guard(self.path("via", "mine.txt")), "the link's own bits do not count")
 
     def test_a_folder_swapped_during_the_prompt_does_not_redirect_a_folder(self):
         gid = self.chown_during_a_swap("dir")

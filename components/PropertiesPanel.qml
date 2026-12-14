@@ -61,8 +61,6 @@ Column {
 
   onInfoChanged: resetEdits()
 
-  onIdentityChanged: probeFoldersAbove()
-
   function resetEdits() {
     editBits = info ? (Number(info.mode) & 4095) : 0
     editGroup = info ? String(info.group || "") : ""
@@ -184,38 +182,15 @@ Column {
   readonly property bool groupChangeEnabled: held && !isLink && (guardFolder === "" || canChmod
     && (isRoot || (identity && identity.groups ? identity.groups.length > 0 : false)))
 
-  function foldersAbove(path) {
-    var out = []
-    var dir = Model.dirname(path)
-    while (out.indexOf(dir) < 0) {
-      out.push(dir)
-      if (dir === "/") break
-      dir = Model.dirname(dir)
-    }
-    return out
-  }
-
   function probeFoldersAbove() {
     guardFolder = ""
     if (!service || !entry) return
-    var folders = foldersAbove(String(entry.path || ""))
-    if (folders.length === 0) return
+    var path = String(entry.path || "")
+    if (path === "") return
     var home = String(Quickshell.env("HOME") || "")
-    service.statPaths(folders, function (items) {
-      for (var i = 0; items && i < items.length; i++) {
-        var st = items[i]
-        if (!st || st.error) continue
-        var uid = Number(st.uid)
-        if (uid !== 0 && (!identity || uid !== Number(identity.uid))) {
-          panel.guardFolder = showFolder(String(st.path || ""), home)
-          return
-        }
-        var mode = Number(st.mode)
-        if ((mode & 18) !== 0 && (mode & 512) === 0) {
-          panel.guardFolder = showFolder(String(st.path || ""), home)
-          return
-        }
-      }
+    service.folderGuard(path, function (m) {
+      if (!panel.entry || String(panel.entry.path || "") !== path) return
+      panel.guardFolder = m && m.folder ? panel.showFolder(String(m.folder), home) : ""
     })
   }
 

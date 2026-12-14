@@ -148,6 +148,11 @@ QtObject {
     if (run) run()
   }
   function unpin(token) { record("unpin", [token]) }
+  property var guardFolders: ({})
+  function folderGuard(path, onResult, onError) {
+    record("folderGuard", [path])
+    if (onResult) onResult({ folder: guardFolders[path] !== undefined ? guardFolders[path] : null })
+  }
   property var identityInfo: ({ uid: 1000, user: "me", groups: ["me", "wheel"], root: false,
     allUsers: ["daemon", "me", "root"], allGroups: ["me", "nogroup", "users", "wheel"] })
   function identity(cb) { record("identity", []); if (cb) cb(identityInfo) }

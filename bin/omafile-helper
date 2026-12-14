@@ -2021,6 +2021,51 @@ def op_unpin(req):
     send_done(req["id"])
 
 
+class UncontrolledFolder(OSError):
+    folder = None
+
+
+def open_folder_path(st):
+    for name in os.listdir(b"/proc/self/fd"):
+        try:
+            target = os.readlink(b"/proc/self/fd/" + name)
+            found = os.stat(target, follow_symlinks=False)
+        except OSError:
+            continue
+        if target.startswith(b"/") and (found.st_dev, found.st_ino) == (st.st_dev, st.st_ino):
+            return target
+    return None
+
+
+def controlled_folders(path):
+    def check(st):
+        if not folder_we_control(st):
+            error = UncontrolledFolder(errno.EPERM, "a folder in this path can be changed by others", path)
+            error.folder = open_folder_path(st)
+            raise error
+    return check
+
+
+def op_guard(req):
+    req_id = req["id"]
+    path = req.get("path")
+    if not isinstance(path, str):
+        send_error(req_id, "EINVAL", "path required")
+        return
+    path_bytes = to_bytes(path)
+    folder = None
+    try:
+        parent_fd, _ = open_parent_safely(path_bytes, check=controlled_folders(path))
+        os.close(parent_fd)
+    except UncontrolledFolder as e:
+        folder = to_str(e.folder or os.path.dirname(path_bytes.rstrip(b"/")) or b"/")
+    except OSError as e:
+        send_error(req_id, errno_code(e), e.strerror or str(e), path)
+        return
+    emit({"id": req_id, "t": "guard", "folder": folder})
+    send_done(req_id)
+
+
 class AuthFailure(Exception):
     def __init__(self, message):
         Exception.__init__(self, message)
@@ -2065,10 +2110,7 @@ def op_chown(req):
             if not isinstance(req.get("pin"), str):
                 send_error(req_id, "EINVAL", "a change that needs authentication needs the item Properties holds", path)
                 return
-            def own_folders(st):
-                if not folder_we_control(st):
-                    raise OSError(errno.EPERM, "a folder in this path can be changed by others", path)
-            parent_fd, name = open_parent_safely(to_bytes(path), check=own_folders)
+            parent_fd, name = open_parent_safely(to_bytes(path), check=controlled_folders(path))
             try:
                 current = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
             finally:
@@ -5788,6 +5830,7 @@ SIMPLE_OPS = {
     "chmod": op_chmod,
     "chown": op_chown,
     "unpin": op_unpin,
+    "guard": op_guard,
     "symlink": op_symlink,
     "freespace": op_freespace,
     "drives": op_drives,

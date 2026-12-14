@@ -3080,6 +3080,7 @@ ShellRoot {
         }
         mock.identityInfo = { uid: 1000, user: "me", groups: ["me", "wheel"], root: false,
           allUsers: ["daemon", "me", "root"], allGroups: ["me", "nogroup", "users", "wheel"] }
+        mock.guardFolders = { "/tmp/alpha.yml": "/tmp" }
         mock.calls = []
         browser.propsIdentity = null
         pane().setCursor(0, false, false)
@@ -3114,6 +3115,7 @@ ShellRoot {
         browser.closeDialog()
 
         mock.statItems["/tmp"].mode = 17407
+        mock.guardFolders = {}
         browser.propsIdentity = null
         pane().setCursor(0, false, false)
         browser.showProperties(pane().cursorEntry())
@@ -3141,6 +3143,7 @@ ShellRoot {
         mock.identityInfo = { uid: 0, user: "root", root: true, users: ["daemon", "me", "root"],
           groups: ["me", "nogroup", "users", "wheel"], allUsers: ["daemon", "me", "root"],
           allGroups: ["me", "nogroup", "users", "wheel"] }
+        mock.guardFolders = { "/tmp/alpha.yml": "/tmp" }
         mock.calls = []
         browser.propsIdentity = null
         pane().setCursor(0, false, false)
@@ -3152,6 +3155,7 @@ ShellRoot {
         verify(!findChild(browser, "pathGuardNote").visible, "root needs no authenticator, so nothing is refused")
         verify(findChild(browser, "ownerChangeButton").visible, "root hands it over directly")
         verify(!findChild(browser, "ownerChangeLabel").visible, "nothing is written over the button for root")
+        mock.guardFolders = {}
         browser.closeDialog()
       }
 
@@ -3167,6 +3171,7 @@ ShellRoot {
         }
         mock.identityInfo = { uid: 1000, user: "me", groups: ["me"], root: false,
           allUsers: ["daemon", "me", "root"], allGroups: ["me", "nogroup"] }
+        mock.guardFolders = { "/tmp/alpha.yml": "/tmp" }
         mock.calls = []
         browser.propsIdentity = null
         pane().setCursor(0, false, false)
@@ -3187,6 +3192,7 @@ ShellRoot {
         verify(findChild(browser, "groupChangeButton").visible,
           "a group of this account is still offered even on such a path")
         compare(findChild(browser, "groupChangeLabel").visible, false, "so that slot keeps its button")
+        mock.guardFolders = {}
         browser.closeDialog()
       }
 
@@ -3376,6 +3382,40 @@ ShellRoot {
         compare(mock.called("changeMode"), null)
         compare(mock.called("changeOwner"), null)
         mock.pinRefused = false
+        browser.closeDialog()
+      }
+
+      function test_9zj_theFolderGuardIsAskedOfTheHelper() {
+        waitRows()
+        mock.statItems = {
+          "/tmp/alpha.yml": { kind: "f", size: 30, mtime: 300, atime: 300, ctime: 300,
+            mode: 33188, uid: 1000, gid: 1000, owner: "me", group: "me", mime: "text/yaml" },
+          "/tmp": { kind: "d", size: 4096, mtime: 100, atime: 100, ctime: 100, mode: 16877,
+            uid: 1000, gid: 1000 },
+          "/": { kind: "d", size: 4096, mtime: 100, atime: 100, ctime: 100, mode: 16877,
+            uid: 0, gid: 0 }
+        }
+        mock.guardFolders = { "/tmp/alpha.yml": "/srv/shared" }
+        mock.identityInfo = { uid: 1000, user: "me", groups: ["me", "wheel"], root: false,
+          allUsers: ["daemon", "me", "root"], allGroups: ["me", "nogroup", "users", "wheel"] }
+        mock.calls = []
+        browser.propsIdentity = null
+        pane().setCursor(0, false, false)
+        browser.showProperties(pane().cursorEntry())
+        tryVerify(function () { return browser.propsInfo !== null && browser.propsIdentity !== null }, 3000)
+        wait(200)
+        mouseClick(findChild(browser, "securityTab"))
+        wait(200)
+        var asked = mock.called("folderGuard")
+        verify(asked !== null, "the helper checks the folders above the item")
+        compare(asked.args[0], "/tmp/alpha.yml")
+        var stats = mock.calls.filter(function (c) { return c.name === "statPaths" })
+        compare(stats.filter(function (c) { return c.args[0].indexOf("/tmp") >= 0 }).length, 0,
+          "the panel does not judge the folders from their own details")
+        tryCompare(findChild(browser, "pathGuardFolder"), "text", "/srv/shared", 3000,
+          "the folder the helper found is the one named")
+        verify(!findChild(browser, "ownerChangeButton").visible, "and the hand away is not offered")
+        mock.guardFolders = {}
         browser.closeDialog()
       }
 
