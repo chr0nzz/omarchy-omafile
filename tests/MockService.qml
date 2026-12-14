@@ -123,16 +123,29 @@ QtObject {
   property var statItems: ({})
   property var devices: ({})
   property int pinCount: 0
+  property bool holdPinnedStats: false
+  property bool pinRefused: false
+  property var heldStats: []
   function statPaths(paths, cb, pin) {
     record("statPaths", [paths])
     var items = paths.map(function (p) {
       var item = mock.statItems[p] || { error: "ENOENT" }
       var out = { path: p, dev: mock.devices[p] !== undefined ? mock.devices[p] : 1 }
       for (var k in item) out[k] = item[k]
-      if (pin === true && !out.error) out.pin = "pin:" + p + ":" + (++mock.pinCount)
+      if (pin === true && !out.error && !mock.pinRefused) out.pin = "pin:" + p + ":" + (++mock.pinCount)
       return out
     })
+    if (pin === true && holdPinnedStats) {
+      var next = heldStats.slice()
+      next.push(function () { if (cb) cb(items) })
+      heldStats = next
+      return
+    }
     if (cb) cb(items)
+  }
+  function releaseHeldStat(index) {
+    var run = heldStats[index]
+    if (run) run()
   }
   function unpin(token) { record("unpin", [token]) }
   property var identityInfo: ({ uid: 1000, user: "me", groups: ["me", "wheel"], root: false,
@@ -141,8 +154,12 @@ QtObject {
   function openerFor(path, cb) { record("openerFor", [path]); if (cb) cb({ mime: "text/yaml", handler: "" }) }
   function setOpener(mime, handler, onDone, onError) { record("setOpener", [mime, handler]); if (onDone) onDone({}) }
   property var modeResult: ({})
-  function changeMode(path, setBits, clearBits, recursive, onDone, onError) {
+  property var modeHolds: []
+  function changeMode(path, setBits, clearBits, recursive, pin, restore, onDone, onError) {
     record("changeMode", [path, setBits, clearBits, recursive])
+    var holds = modeHolds.slice()
+    holds.push({ pin: String(pin || ""), restore: restore === true })
+    modeHolds = holds
     if (modeResult.code && onError) onError(modeResult)
     else if (onDone) onDone({})
   }

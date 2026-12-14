@@ -134,6 +134,10 @@ class HelperTestCase(unittest.TestCase):
     def terminal(self, msgs):
         return msgs[-1]
 
+    def pin(self, target):
+        msgs = self.helper.call({"id": self.next_id(), "op": "stat", "paths": [target], "pin": True})
+        return [m for m in msgs if m["t"] == "stat"][0]["items"][0]["pin"]
+
 def is_root():
     return os.getuid() == 0
 
@@ -243,7 +247,7 @@ class PermissionTests(HelperTestCase):
             f.write("x")
         os.chmod(target, 0o644)
         msgs = self.helper.call({"id": self.next_id(), "op": "chmod", "path": target,
-                                 "set": 0o111, "clear": 0o022})
+                                 "set": 0o111, "clear": 0o022, "pin": self.pin(target)})
         self.assertEqual(msgs[-1]["t"], "done")
         self.assertEqual(stat.S_IMODE(os.stat(target).st_mode), 0o755 & ~0o022 | 0o644 & 0o4)
 
@@ -255,7 +259,7 @@ class PermissionTests(HelperTestCase):
             f.write("x")
         os.chmod(inner, 0o640)
         self.helper.call({"id": self.next_id(), "op": "chmod", "path": folder,
-                          "set": 0o004, "clear": 0, "recursive": True})
+                          "set": 0o004, "clear": 0, "recursive": True, "pin": self.pin(folder)})
         self.assertEqual(stat.S_IMODE(os.stat(inner).st_mode), 0o644)
 
     def test_chmod_rejects_missing_masks(self):
@@ -267,7 +271,8 @@ class PermissionTests(HelperTestCase):
         with open(target, "w") as f:
             f.write("x")
         user = pwd.getpwuid(os.geteuid()).pw_name
-        msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": target, "owner": user})
+        msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": target, "owner": user,
+                                 "pin": self.pin(target)})
         self.assertEqual(msgs[-1]["t"], "done")
 
     def test_chown_unknown_user_fails(self):
@@ -275,7 +280,7 @@ class PermissionTests(HelperTestCase):
         with open(target, "w") as f:
             f.write("x")
         msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": target,
-                                 "owner": "no-such-user-here"})
+                                 "owner": "no-such-user-here", "pin": self.pin(target)})
         self.assertEqual(msgs[-1]["code"], "EINVAL")
 
     def test_opener_reports_mime(self):
@@ -368,7 +373,7 @@ class PermissionTests(HelperTestCase):
         os.chmod(self.path("tree", "inner.txt"), 0o600)
         os.symlink(outside, self.path("tree", "link"))
         msgs = self.helper.call({"id": self.next_id(), "op": "chmod", "path": self.path("tree"),
-                                 "set": 0o044, "clear": 0, "recursive": True})
+                                 "set": 0o044, "clear": 0, "recursive": True, "pin": self.pin(self.path("tree"))})
         self.assertEqual(msgs[-1]["t"], "done")
         self.assertEqual(stat.S_IMODE(os.stat(self.path("tree", "inner.txt")).st_mode), 0o644)
         self.assertEqual(stat.S_IMODE(os.stat(outside).st_mode), 0o600)
@@ -430,11 +435,136 @@ def spare_group():
     return others[0] if others else None
 
 
-class PrivilegedOwnershipTests(HelperTestCase):
-    def pin(self, target):
-        msgs = self.helper.call({"id": self.next_id(), "op": "stat", "paths": [target], "pin": True})
-        return [m for m in msgs if m["t"] == "stat"][0]["items"][0]["pin"]
+class HeldItemChangeTests(HelperTestCase):
+    def file(self, name, data="x", mode=0o640):
+        target = self.path(name)
+        with open(target, "w") as f:
+            f.write(data)
+        os.chmod(target, mode)
+        return target
 
+    def mode(self, name):
+        return stat.S_IMODE(os.lstat(self.path(name)).st_mode)
+
+    def replace(self, name, data="replacement", mode=0o600):
+        os.rename(self.path(name), self.path("shown-" + name))
+        if mode is None:
+            os.makedirs(self.path(name))
+            return self.path(name)
+        return self.file(name, data, mode)
+
+    def chmod(self, target, pin, **extra):
+        req = {"id": self.next_id(), "op": "chmod", "path": target, "set": 0o004, "clear": 0, "pin": pin}
+        req.update(extra)
+        return self.terminal(self.helper.call(req))
+
+    def test_a_permission_change_without_the_held_item_is_refused(self):
+        target = self.file("mine.txt")
+        err = self.terminal(self.helper.call({"id": self.next_id(), "op": "chmod", "path": target,
+                                              "set": 0o004, "clear": 0}))
+        self.assertEqual(err["code"], "EINVAL")
+        self.assertEqual(self.mode("mine.txt"), 0o640)
+
+    def test_a_permission_change_for_a_replaced_item_is_refused(self):
+        target = self.file("mine.txt")
+        pin = self.pin(target)
+        self.replace("mine.txt")
+        err = self.chmod(target, pin)
+        self.assertEqual(err["code"], "ESTALE")
+        self.assertEqual(err["message"], "the item changed since Properties showed it")
+        self.assertEqual(self.mode("mine.txt"), 0o600, "the replacement is left alone")
+        self.assertEqual(self.mode("shown-mine.txt"), 0o640)
+
+    def test_a_permission_change_for_a_released_item_is_refused(self):
+        target = self.file("mine.txt")
+        pin = self.pin(target)
+        self.helper.call({"id": self.next_id(), "op": "unpin", "pin": pin})
+        self.assertEqual(self.chmod(target, pin)["code"], "ESTALE")
+        self.assertEqual(self.mode("mine.txt"), 0o640)
+
+    def test_a_permission_change_lands_on_the_held_item(self):
+        target = self.file("mine.txt")
+        done = self.chmod(target, self.pin(target))
+        self.assertEqual(done["t"], "done")
+        self.assertEqual(done["changed"], 1)
+        self.assertEqual(self.mode("mine.txt"), 0o644)
+
+    def test_bits_are_put_back_on_the_held_item_after_a_replace(self):
+        target = self.file("mine.txt")
+        pin = self.pin(target)
+        self.assertEqual(self.chmod(target, pin)["t"], "done")
+        self.assertEqual(self.mode("mine.txt"), 0o644)
+        self.replace("mine.txt")
+        done = self.terminal(self.helper.call({"id": self.next_id(), "op": "chmod", "path": target,
+                                               "set": 0, "clear": 0o004, "pin": pin, "restore": True}))
+        self.assertEqual(done["t"], "done")
+        self.assertEqual(self.mode("shown-mine.txt"), 0o640, "the item that was changed gets its bits back")
+        self.assertEqual(self.mode("mine.txt"), 0o600, "the replacement is left alone")
+
+    def test_bits_are_put_back_on_the_item_itself_only(self):
+        os.makedirs(self.path("tree"))
+        self.file("tree/inner.txt")
+        err = self.chmod(self.path("tree"), self.pin(self.path("tree")), restore=True, recursive=True)
+        self.assertEqual(err["code"], "EINVAL")
+        self.assertEqual(self.mode("tree/inner.txt"), 0o640)
+
+    def test_a_tree_change_for_a_replaced_folder_is_refused(self):
+        os.makedirs(self.path("tree"))
+        self.file("tree/inner.txt")
+        pin = self.pin(self.path("tree"))
+        self.replace("tree", mode=None)
+        self.file("tree/decoy.txt")
+        err = self.chmod(self.path("tree"), pin, recursive=True)
+        self.assertEqual(err["code"], "ESTALE")
+        self.assertEqual(self.mode("tree/decoy.txt"), 0o640)
+        self.assertEqual(self.mode("shown-tree/inner.txt"), 0o640)
+
+    def test_a_tree_change_walks_the_held_folder(self):
+        os.makedirs(self.path("tree", "sub"))
+        self.file("tree/sub/inner.txt")
+        self.file("outside.txt")
+        os.symlink(self.path("outside.txt"), self.path("tree", "link"))
+        done = self.chmod(self.path("tree"), self.pin(self.path("tree")), recursive=True)
+        self.assertEqual(done["t"], "done")
+        self.assertEqual(self.mode("tree/sub/inner.txt"), 0o644)
+        self.assertEqual(self.mode("outside.txt"), 0o640, "links are not followed")
+
+    def test_an_ownership_change_without_the_held_item_is_refused(self):
+        target = self.file("mine.txt")
+        err = self.terminal(self.helper.call({"id": self.next_id(), "op": "chown", "path": target,
+                                              "group": str(os.getegid())}))
+        self.assertEqual(err["code"], "EINVAL")
+
+    def test_an_ownership_change_for_a_replaced_item_is_refused(self):
+        group = spare_group()
+        target = self.file("mine.txt")
+        pin = self.pin(target)
+        self.replace("mine.txt")
+        err = self.terminal(self.helper.call({"id": self.next_id(), "op": "chown", "path": target,
+                                              "group": str(os.getegid() if group is None else group),
+                                              "pin": pin}))
+        self.assertEqual(err["code"], "ESTALE")
+        self.assertEqual(os.lstat(target).st_gid, os.getegid(), "the replacement is left alone")
+
+    def test_an_ownership_change_lands_on_the_held_item(self):
+        group = spare_group()
+        if group is None:
+            self.skipTest("needs a second group")
+        target = self.file("mine.txt")
+        done = self.terminal(self.helper.call({"id": self.next_id(), "op": "chown", "path": target,
+                                               "group": str(group), "pin": self.pin(target)}))
+        self.assertEqual(done["t"], "done")
+        self.assertEqual(os.lstat(target).st_gid, group)
+
+    def test_an_ownership_change_for_a_link_is_refused(self):
+        self.file("real.txt")
+        os.symlink(self.path("real.txt"), self.path("link"))
+        err = self.terminal(self.helper.call({"id": self.next_id(), "op": "chown", "path": self.path("link"),
+                                              "group": str(os.getegid()), "pin": self.pin(self.path("link"))}))
+        self.assertEqual(err["code"], "EINVAL")
+
+
+class PrivilegedOwnershipTests(HelperTestCase):
     def swap(self):
         for top in ("mine", "victim"):
             os.makedirs(self.path(top, "dir", "in"))
@@ -620,8 +750,11 @@ class PrivilegedOwnershipTests(HelperTestCase):
                       "the current owner comes from the item's own handle")
 
     def test_a_missing_path_still_reports_enoent(self):
-        msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": self.path("gone.txt"),
-                                 "owner": str(os.geteuid())})
+        target = self.file("gone.txt")
+        pin = self.pin(target)
+        os.unlink(target)
+        msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": target,
+                                 "owner": str(os.geteuid()), "pin": pin})
         self.assertEqual(self.terminal(msgs)["code"], "ENOENT")
 
     def test_a_missing_path_reports_enoent_on_the_privileged_route_too(self):

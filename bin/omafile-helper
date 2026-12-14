@@ -1741,23 +1741,6 @@ def op_rename(req):
     except OSError as e:
         send_error(req_id, errno_code(e), e.strerror or str(e), path)
 
-def walk_targets(path_bytes, recursive, apply):
-    pfd, name = open_parent_safely(path_bytes.rstrip(b"/") or b"/")
-    try:
-        apply(pfd, name)
-        if not recursive:
-            return
-        try:
-            if not stat.S_ISDIR(os.lstat(name, dir_fd=pfd).st_mode):
-                return
-        except OSError:
-            return
-        for _, dirnames, filenames, dirfd in os.fwalk(name, dir_fd=pfd, follow_symlinks=False):
-            for child in dirnames + filenames:
-                apply(dirfd, child)
-    finally:
-        os.close(pfd)
-
 def account_names():
     try:
         return sorted(set(p.pw_name for p in pwd.getpwall()))
@@ -1794,6 +1777,36 @@ def op_identity(req):
     emit(reply)
     send_done(req_id)
 
+def held_for_change(req_id, req, path):
+    token = req.get("pin")
+    if not isinstance(token, str):
+        send_error(req_id, "EINVAL", "a change needs the item Properties holds", path)
+        return None, None
+    item_fd, shown = take_pin(token)
+    if item_fd is None:
+        send_error(req_id, "ESTALE", "Properties no longer holds this item, open it again", path)
+        return None, None
+    return item_fd, shown
+
+
+def still_leads_to(path_bytes, shown):
+    parent_fd, name = open_parent_safely(path_bytes)
+    try:
+        current = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+    finally:
+        os.close(parent_fd)
+    return (current.st_dev, current.st_ino) == (shown.st_dev, shown.st_ino)
+
+
+def walk_held(item_fd, recursive, change_item, change_child):
+    change_item(item_fd)
+    if not recursive or not stat.S_ISDIR(os.fstat(item_fd).st_mode):
+        return
+    for _, dirnames, filenames, dirfd in os.fwalk(".", dir_fd=item_fd, follow_symlinks=False):
+        for child in dirnames + filenames:
+            change_child(dirfd, child)
+
+
 def op_chmod(req):
     req_id = req["id"]
     path = req.get("path")
@@ -1802,30 +1815,46 @@ def op_chmod(req):
     if not isinstance(path, str) or not isinstance(add, int) or not isinstance(drop, int):
         send_error(req_id, "EINVAL", "path, set and clear required")
         return
+    restore = req.get("restore") is True
+    recursive = bool(req.get("recursive"))
+    if restore and recursive:
+        send_error(req_id, "EINVAL", "bits are put back on the item itself only", path)
+        return
     mask = 0o7777
     add &= mask
     drop &= mask
     changed = [0]
 
-    def apply(dir_fd, name):
+    def change(fd):
+        lst = os.fstat(fd)
+        if stat.S_ISLNK(lst.st_mode):
+            return
+        current = stat.S_IMODE(lst.st_mode)
+        updated = (current | add) & ~drop & mask
+        if updated != current:
+            os.chmod("/proc/self/fd/%d" % fd, updated)
+            changed[0] += 1
+
+    def change_child(dir_fd, name):
         fd = os.open(name, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd)
         try:
-            lst = os.fstat(fd)
-            if stat.S_ISLNK(lst.st_mode):
-                return
-            current = stat.S_IMODE(lst.st_mode)
-            updated = (current | add) & ~drop & mask
-            if updated != current:
-                os.chmod("/proc/self/fd/%d" % fd, updated)
-                changed[0] += 1
+            change(fd)
         finally:
             os.close(fd)
 
+    item_fd, shown = held_for_change(req_id, req, path)
+    if item_fd is None:
+        return
     try:
-        walk_targets(to_bytes(path), bool(req.get("recursive")), apply)
+        if not restore and not still_leads_to(to_bytes(path), shown):
+            send_error(req_id, "ESTALE", "the item changed since Properties showed it", path)
+            return
+        walk_held(item_fd, recursive, change, change_child)
         send_done(req_id, path=path, changed=changed[0])
     except OSError as e:
         send_error(req_id, errno_code(e), e.strerror or str(e), path)
+    finally:
+        os.close(item_fd)
 
 def lookup_owner(name):
     if isinstance(name, int):
@@ -1968,14 +1997,30 @@ def op_chown(req):
             finally:
                 os.close(item_fd)
             return
-        changed = [0]
+        item_fd, shown = held_for_change(req_id, req, path)
+        if item_fd is None:
+            return
+        try:
+            if not still_leads_to(to_bytes(path), shown):
+                send_error(req_id, "ESTALE", "the item changed since Properties showed it", path)
+                return
+            if stat.S_ISLNK(os.fstat(item_fd).st_mode):
+                send_error(req_id, "EINVAL", "a link is not changed here, open its target instead", path)
+                return
+            changed = [0]
 
-        def apply(dir_fd, name):
-            os.chown(name, uid, gid, dir_fd=dir_fd, follow_symlinks=False)
-            changed[0] += 1
+            def change(fd):
+                os.chown("/proc/self/fd/%d" % fd, uid, gid)
+                changed[0] += 1
 
-        walk_targets(to_bytes(path), bool(req.get("recursive")), apply)
-        send_done(req_id, path=path, changed=changed[0])
+            def change_child(dir_fd, name):
+                os.chown(name, uid, gid, dir_fd=dir_fd, follow_symlinks=False)
+                changed[0] += 1
+
+            walk_held(item_fd, bool(req.get("recursive")), change, change_child)
+            send_done(req_id, path=path, changed=changed[0])
+        finally:
+            os.close(item_fd)
     except OSError as e:
         send_error(req_id, errno_code(e), e.strerror or str(e), path)
 

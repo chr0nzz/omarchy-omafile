@@ -125,7 +125,7 @@ yields an item with `error` set instead of the metadata fields.
 {"id": N, "op": "stat", "paths": ["/a"], "pin": true}
 ```
 
-With `pin: true` and a single path the item is opened through its parent folder handle with `O_PATH` and `O_NOFOLLOW`, described from that handle, and the handle is kept. The item then carries `pin`, a random token for `chown`. Properties asks this way, so the owner and group it shows belong to the held item. At most 8 items are held and the oldest is dropped first. An item that cannot be opened this way is described from `lstat` without `pin`.
+With `pin: true` and a single path the item is opened through its parent folder handle with `O_PATH` and `O_NOFOLLOW`, described from that handle, and the handle is kept. The item then carries `pin`, a random token for `chmod` and `chown`. Properties asks this way, so the owner and group it shows belong to the held item. At most 8 items are held and the oldest is dropped first. An item that cannot be opened this way is described from `lstat` without `pin`.
 
 ### unpin
 
@@ -162,10 +162,12 @@ Makes `handler` the default for `mime` through `gio mime`. `inode/directory` is 
 ### chmod
 
 ```
-{"id": N, "op": "chmod", "path": "/a", "set": 420, "clear": 18, "recursive": false}
+{"id": N, "op": "chmod", "path": "/a", "set": 420, "clear": 18, "recursive": false, "pin": "token", "restore": false}
 ```
 
-Adds the `set` bits and removes the `clear` bits from the permission bits of `path`, and of everything under it when `recursive`. Symlinks are skipped and never followed: the tree is walked with `os.fwalk` through folder handles, and each item is opened with `O_NOFOLLOW` and changed through that handle. Replies `done` with `changed`.
+Adds the `set` bits and removes the `clear` bits from the permission bits of the item `stat` held under `pin`, and of everything under it when `recursive`. The path is looked up again through its parent folder handle first, and the request is refused with `ESTALE` unless it still leads to the held item. The change is then made on the held handle, never on the path, and a tree is walked from the held folder with `os.fwalk` through folder handles, so a file or folder put in its place cannot receive the change. Symlinks are skipped and never followed: each item inside is opened with `O_NOFOLLOW` and changed through that handle. Without `pin` the request is refused with `EINVAL`, and with a token that is no longer held with `ESTALE`. Replies `done` with `changed`.
+
+`restore: true` puts bits back on the held item after a later step failed, and skips the path check, since the held item is the one that was changed. It applies to the item itself only, so `recursive` with it is refused with `EINVAL`.
 
 ### chown
 
@@ -173,7 +175,7 @@ Adds the `set` bits and removes the `clear` bits from the permission bits of `pa
 {"id": N, "op": "chown", "path": "/a", "owner": "name", "group": "name", "recursive": false, "privileged": false, "pin": "token"}
 ```
 
-`owner` and `group` are optional but one is required. Names or numeric ids. Symlinks are not followed, and the tree is walked through folder handles. Replies `done` with `changed`, or `EPERM` when the caller may not make the change.
+`owner` and `group` are optional but one is required. Names or numeric ids. `pin` is required, as for `chmod`: the path must still lead to the held item or the request is refused with `ESTALE`, the item itself is changed through the held handle, and a tree is walked from the held folder through folder handles without following symlinks. A held symlink is refused with `EINVAL`. Replies `done` with `changed`, or `EPERM` when the caller may not make the change.
 
 With `privileged: true` and the `pin` that `stat` gave for the item, the change is made through `/usr/bin/pkexec /usr/bin/chown -c --from=<uid>:<gid> <uid>[:<gid>] -- /proc/self/fd/0` instead, for a file, link or folder alike, so polkit asks for authentication the way mounting a drive does. Both programs are checked as root-owned non-symlinks in `/usr/bin`, `/bin` or `/usr/local/bin` first, and the numeric ids are resolved by the helper, so an unknown name fails with `EINVAL` before anything is asked.
 

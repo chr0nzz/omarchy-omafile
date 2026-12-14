@@ -349,11 +349,11 @@ Item {
     return request({ op: "setopener", mime: mime, handler: handler }, { onDone: onDone, onError: onError })
   }
 
-  function changeMode(path, setBits, clearBits, recursive, onDone, onError) {
-    return request({ op: "chmod", path: path, set: setBits, clear: clearBits, recursive: !!recursive }, {
-      onDone: onDone,
-      onError: onError
-    })
+  function changeMode(path, setBits, clearBits, recursive, pin, restore, onDone, onError) {
+    var req = { op: "chmod", path: path, set: setBits, clear: clearBits, recursive: !!recursive }
+    if (pin) req.pin = String(pin)
+    if (restore === true) req.restore = true
+    return request(req, { onDone: onDone, onError: onError })
   }
 
   function changeOwner(path, owner, group, recursive, privileged, pin, onDone, onError) {
@@ -361,7 +361,7 @@ Item {
     if (owner) req.owner = owner
     if (group) req.group = group
     if (privileged === true) req.privileged = true
-    if (privileged === true && pin) req.pin = String(pin)
+    if (pin) req.pin = String(pin)
     return request(req, { onDone: onDone, onError: onError })
   }
 

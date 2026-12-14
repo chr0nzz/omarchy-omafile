@@ -2135,7 +2135,7 @@ Item {
     service.statPaths([path], function (items) {
       var item = items && items.length > 0 ? items[0] : null
       if (!item) return
-      if (root.dialogMode !== "properties") {
+      if (root.dialogMode !== "properties" || !root.dialogPayload || root.dialogPayload.path !== path) {
         if (item.pin) service.unpin(item.pin)
         return
       }

@@ -27,8 +27,9 @@ Column {
   readonly property bool isLink: info ? info.kind === "l" : false
   readonly property bool isRoot: identity ? identity.root === true : false
   readonly property bool isOwner: info && identity ? info.uid === identity.uid : false
-  readonly property bool canChmod: info !== null && !info.error && !isLink && (isOwner || isRoot)
-  readonly property bool canChown: isRoot && !isLink
+  readonly property bool held: info !== null && !info.error && !!info.pin
+  readonly property bool canChmod: held && !isLink && (isOwner || isRoot)
+  readonly property bool canChown: held && isRoot && !isLink
   readonly property int originalBits: info ? (Number(info.mode) & 4095) : 0
   readonly property int specialBits: info ? ((Number(info.mode) >> 9) & 7) : 0
 
@@ -179,8 +180,8 @@ Column {
   property string inheritNotice: ""
 
   readonly property bool pathGuarded: guardFolder !== "" && !canChown
-  readonly property bool ownerChangeEnabled: !isLink && (guardFolder === "" || canChown)
-  readonly property bool groupChangeEnabled: !isLink && (guardFolder === "" || canChmod
+  readonly property bool ownerChangeEnabled: held && !isLink && (guardFolder === "" || canChown)
+  readonly property bool groupChangeEnabled: held && !isLink && (guardFolder === "" || canChmod
     && (isRoot || (identity && identity.groups ? identity.groups.length > 0 : false)))
 
   function foldersAbove(path) {
@@ -296,10 +297,11 @@ Column {
   }
 
   function apply() {
-    if (!service || !entry || busy || !dirty) return
+    if (!service || !entry || !held || busy || !dirty) return
     busy = true
     errorText = ""
     var path = entry.path
+    var pin = String(info.pin)
     var privileged = authNeeded
     var tree = recursive && entry.isDir && !privileged
     var written = null
@@ -317,7 +319,7 @@ Column {
         panel.fail({ message: panel.withNote(reason, "The permission bits were already written.") })
         return
       }
-      service.changeMode(path, written.clear, written.set, false,
+      service.changeMode(path, written.clear, written.set, false, pin, true,
         function () { panel.fail({ message: panel.withNote(reason, "The permission bits were put back.") }) },
         function () { panel.fail({ message: panel.withNote(reason, "The permission bits were written and could not be put back.") }) })
     }
@@ -327,11 +329,11 @@ Column {
         return
       }
       service.changeOwner(path, ownerDirty ? editOwner : "", groupDirty ? editGroup : "",
-        tree, privileged, privileged && info && info.pin ? String(info.pin) : "", finish, ownerFailed)
+        tree, privileged, pin, finish, ownerFailed)
     }
     if (modeDirty) {
       var change = Model.modeChange(originalBits, editBits)
-      service.changeMode(path, change.set, change.clear, tree, function () {
+      service.changeMode(path, change.set, change.clear, tree, pin, false, function () {
         written = change
         changeOwnerNow()
       }, panel.fail)
@@ -1010,6 +1012,8 @@ Column {
       width: parent.width
       visible: !panel.canChmod
       text: panel.isLink ? "Open the link target to change its permissions"
+        : panel.info !== null && !panel.info.error && !panel.held
+          ? "Omafile could not open this item safely, so its permissions cannot be changed here"
         : "Only the owner can change these permissions"
       color: panel.dim
       font.family: Style.font.family

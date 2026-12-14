@@ -68,6 +68,11 @@ class PathSafetyTests(unittest.TestCase):
         share = os.fsencode(self.root / "share")
         return patch.object(self.helper, "mount_entries", return_value=[(b"/", "ext4"), (share, "nfs4")])
 
+    def held(self, path):
+        with Capture(self.helper) as cap:
+            self.helper.op_stat({"id": 99, "paths": [str(path)], "pin": True})
+        return [m for m in cap.emitted if m.get("t") == "stat"][0]["items"][0]
+
     def test_rename_never_replaces_an_existing_file(self):
         (self.root / "a.txt").write_text("a")
         (self.root / "b.txt").write_text("b")
@@ -95,16 +100,28 @@ class PathSafetyTests(unittest.TestCase):
     def test_a_link_on_a_network_share_is_not_followed_for_trash_rename_or_chmod(self):
         private, share = self.share_with_link()
         target = str(share / "docs" / "keep.txt")
-        with self.untrusted_links(), Capture(self.helper) as cap:
-            self.helper.op_trash({"id": 1, "paths": [target]})
-            self.helper.op_rename({"id": 2, "path": target, "newName": "moved.txt"})
-            self.helper.op_chmod({"id": 3, "path": target, "set": 0o777, "clear": 0})
-            self.helper.op_mkdir({"id": 4, "path": str(share / "docs" / "new")})
+        with self.untrusted_links():
+            self.assertNotIn("pin", self.held(target), "Properties cannot hold an item behind the link")
+            with Capture(self.helper) as cap:
+                self.helper.op_trash({"id": 1, "paths": [target]})
+                self.helper.op_rename({"id": 2, "path": target, "newName": "moved.txt"})
+                self.helper.op_chmod({"id": 3, "path": target, "set": 0o777, "clear": 0})
+                self.helper.op_mkdir({"id": 4, "path": str(share / "docs" / "new")})
         self.assertFalse(cap.done[0]["results"][0]["ok"])
-        self.assertEqual(cap.errors, ["ELOOP", "ELOOP", "ELOOP"])
+        self.assertEqual(cap.errors, ["ELOOP", "EINVAL", "ELOOP"])
         self.assertTrue((private / "keep.txt").exists())
         self.assertFalse((private / "new").exists())
         self.assertNotEqual(stat.S_IMODE(os.stat(private / "keep.txt").st_mode), 0o777)
+
+    def test_an_item_held_before_its_link_turned_untrusted_is_not_changed(self):
+        private, share = self.share_with_link()
+        target = str(share / "docs" / "keep.txt")
+        os.chmod(private / "keep.txt", 0o640)
+        pin = self.held(target)["pin"]
+        with self.untrusted_links(), Capture(self.helper) as cap:
+            self.helper.op_chmod({"id": 1, "path": target, "set": 0o777, "clear": 0, "pin": pin})
+        self.assertEqual(cap.errors, ["ELOOP"])
+        self.assertEqual(stat.S_IMODE(os.stat(private / "keep.txt").st_mode), 0o640)
 
     def test_local_links_owned_by_the_user_still_work(self):
         private, share = self.share_with_link()
@@ -236,8 +253,10 @@ class PathSafetyTests(unittest.TestCase):
         (tree / "sub" / "file").write_text("x")
         os.chmod(tree / "sub" / "file", 0o600)
         os.symlink(outside, tree / "sub" / "link")
+        pin = self.held(tree)["pin"]
         with Capture(self.helper) as cap:
-            self.helper.op_chmod({"id": 1, "path": str(tree), "set": 0o044, "clear": 0, "recursive": True})
+            self.helper.op_chmod({"id": 1, "path": str(tree), "set": 0o044, "clear": 0, "recursive": True,
+                                  "pin": pin})
         self.assertEqual(cap.errors, [])
         self.assertEqual(stat.S_IMODE(os.stat(tree / "sub" / "file").st_mode), 0o644)
         self.assertEqual(stat.S_IMODE(os.stat(outside / "secret").st_mode), 0o600)

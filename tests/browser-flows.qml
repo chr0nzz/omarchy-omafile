@@ -1880,12 +1880,16 @@ ShellRoot {
         mouseClick(boxes[0])
         tryVerify(function () { return mode.text.indexOf("0244") === 0 }, 3000)
         wait(150)
+        mock.modeHolds = []
         mouseClick(findChild(browser, "applyPermissions"))
         var call = mock.called("changeMode")
         verify(call !== null, "changeMode called")
         compare(call.args[0], "/tmp/alpha.yml")
         compare(call.args[1], 0)
         compare(call.args[2], 256)
+        compare(mock.modeHolds.length, 1)
+        verify(mock.modeHolds[0].pin.indexOf("pin:/tmp/alpha.yml:") === 0, "the change names the item Properties holds")
+        compare(mock.modeHolds[0].restore, false)
         browser.closeDialog()
       }
 
@@ -2844,6 +2848,8 @@ ShellRoot {
         wait(300)
         tryVerify(function () { return findChild(browser, "confirmQuestion").visible }, 3000)
         mock.ownerResult = { code: "EPERM", message: "Operation not permitted" }
+        mock.modeHolds = []
+        var shownPin = browser.propsInfo.pin
         mouseClick(findChild(browser, "confirmYes"))
         wait(400)
         compare(findChild(browser, "permissionsError").text,
@@ -2852,6 +2858,12 @@ ShellRoot {
         compare(modes.length, 2, "the bits go first, then come back")
         compare(modes[0].args, ["/tmp/alpha.yml", 0, 256, false], "while the change is still ours to make")
         compare(modes[1].args, ["/tmp/alpha.yml", 256, 0, false], "and the refusal puts them back")
+        verify(shownPin.indexOf("pin:/tmp/alpha.yml:") === 0)
+        compare(mock.modeHolds[0].pin, shownPin, "the bits go to the item Properties holds")
+        compare(mock.modeHolds[0].restore, false)
+        compare(mock.modeHolds[1].pin, shownPin, "and come back to that same item")
+        compare(mock.modeHolds[1].restore, true, "even if the path no longer leads to it")
+        compare(mock.ownerPin, shownPin)
         var owner = mock.called("changeOwner")
         verify(owner !== null, "the ownership was asked for as well")
         compare(findChild(browser, "ownerValue").text, "me", "and it did not land")
@@ -2981,7 +2993,7 @@ ShellRoot {
         compare(modes.length, 1, "a whole tree is not guessed back")
         compare(modes[0].args, ["/tmp/docs", 0, 256, true])
         compare(mock.called("changeOwner").args, ["/tmp/docs", "", "wheel", true, false])
-        compare(mock.ownerPin, "", "a change without authentication sends no held item")
+        verify(mock.ownerPin.indexOf("pin:/tmp/docs:") === 0, "a change without authentication names the held item too")
         compare(findChild(browser, "permissionsError").text,
           "Operation not permitted. The permission bits were already written.")
         mock.ownerResult = ({})
@@ -3291,6 +3303,79 @@ ShellRoot {
           "Copied 1777, including the sticky bit", 3000)
         verify(findChild(browser, "modeText").text.indexOf("1777") === 0,
           "a folder keeps the bit that makes it safe to share")
+        browser.closeDialog()
+      }
+
+      function test_9zh_detailsThatArriveLateForAnotherItemAreDropped() {
+        waitRows()
+        mock.statItems = {
+          "/tmp/alpha.yml": { kind: "f", size: 30, mtime: 300, atime: 300, ctime: 300,
+            mode: 33188, uid: 1000, gid: 1000, owner: "me", group: "me", mime: "text/yaml" },
+          "/tmp/beta.png": { kind: "f", size: 40, mtime: 300, atime: 300, ctime: 300,
+            mode: 33152, uid: 1000, gid: 1000, owner: "me", group: "me", mime: "image/png" }
+        }
+        mock.calls = []
+        mock.heldStats = []
+        mock.holdPinnedStats = true
+        var alphaIndex = -1
+        var betaIndex = -1
+        for (var i = 0; i < pane().rows.length; i++) {
+          if (pane().rows[i][0] === "alpha.yml") alphaIndex = i
+          if (pane().rows[i][0] === "beta.png") betaIndex = i
+        }
+        pane().setCursor(alphaIndex, false, false)
+        browser.showProperties(pane().cursorEntry())
+        pane().setCursor(betaIndex, false, false)
+        browser.showProperties(pane().cursorEntry())
+        compare(mock.heldStats.length, 2)
+        mock.holdPinnedStats = false
+        mock.releaseHeldStat(0)
+        compare(browser.propsInfo, null, "the details of the item shown before are not used")
+        var released = mock.called("unpin")
+        verify(released !== null && released.args[0].indexOf("pin:/tmp/alpha.yml:") === 0,
+          "and the item they held is let go")
+        mock.releaseHeldStat(1)
+        verify(browser.propsInfo !== null)
+        compare(browser.propsInfo.path, "/tmp/beta.png")
+        verify(browser.propsInfo.pin.indexOf("pin:/tmp/beta.png:") === 0, "Properties holds the item it shows")
+        mock.heldStats = []
+        browser.closeDialog()
+      }
+
+      function test_9zi_anItemThatCouldNotBeHeldCannotBeChanged() {
+        waitRows()
+        mock.statItems = { "/tmp/alpha.yml": { kind: "f", size: 30, mtime: 300, atime: 300, ctime: 300,
+          mode: 33188, uid: 1000, gid: 1000, owner: "me", group: "me", mime: "text/yaml" } }
+        mock.identityInfo = { uid: 1000, user: "me", groups: ["me", "wheel"], root: false,
+          allUsers: ["daemon", "me", "root"], allGroups: ["me", "nogroup", "users", "wheel"] }
+        mock.calls = []
+        mock.pinRefused = true
+        browser.propsIdentity = null
+        pane().setCursor(0, false, false)
+        browser.showProperties(pane().cursorEntry())
+        tryVerify(function () { return browser.propsInfo !== null && browser.propsIdentity !== null }, 3000)
+        wait(200)
+        mouseClick(findChild(browser, "securityTab"))
+        wait(200)
+        var mode = findChild(browser, "modeText")
+        tryVerify(function () { return mode.text.indexOf("0644") === 0 }, 3000)
+        compare(findChild(browser, "permNote").visible, true)
+        compare(findChild(browser, "permNote").text,
+          "Omafile could not open this item safely, so its permissions cannot be changed here")
+        var boxes = []
+        function collect(item) {
+          if (item.objectName === "permBox") boxes.push(item)
+          for (var i = 0; i < item.children.length; i++) collect(item.children[i])
+        }
+        collect(findChild(browser, "dialogCard"))
+        mouseClick(boxes[0])
+        wait(200)
+        verify(mode.text.indexOf("0644") === 0, "the bits cannot be edited")
+        verify(!findChild(browser, "ownerChangeButton").visible, "nor the owner")
+        verify(!findChild(browser, "groupChangeButton").visible, "nor the group")
+        compare(mock.called("changeMode"), null)
+        compare(mock.called("changeOwner"), null)
+        mock.pinRefused = false
         browser.closeDialog()
       }
 
