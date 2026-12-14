@@ -1807,6 +1807,9 @@ def walk_held(item_fd, recursive, change_item, change_child):
             change_child(dirfd, child)
 
 
+LINK_REFUSED = "a link is not changed here, open its target instead"
+
+
 def op_chmod(req):
     req_id = req["id"]
     path = req.get("path")
@@ -1846,6 +1849,9 @@ def op_chmod(req):
     if item_fd is None:
         return
     try:
+        if stat.S_ISLNK(os.fstat(item_fd).st_mode):
+            send_error(req_id, "EINVAL", LINK_REFUSED, path)
+            return
         if not restore and not still_leads_to(to_bytes(path), shown):
             send_error(req_id, "ESTALE", "the item changed since Properties showed it", path)
             return
@@ -1976,6 +1982,9 @@ def op_chown(req):
                 send_error(req_id, "ESTALE", "Properties no longer holds this item, open it again", path)
                 return
             try:
+                if stat.S_ISLNK(shown.st_mode):
+                    send_error(req_id, "EINVAL", LINK_REFUSED, path)
+                    return
                 if (current.st_dev, current.st_ino, current.st_uid, current.st_gid) != (
                         shown.st_dev, shown.st_ino, shown.st_uid, shown.st_gid):
                     send_error(req_id, "ESTALE", "the item changed since Properties showed it", path)
@@ -2005,7 +2014,7 @@ def op_chown(req):
                 send_error(req_id, "ESTALE", "the item changed since Properties showed it", path)
                 return
             if stat.S_ISLNK(os.fstat(item_fd).st_mode):
-                send_error(req_id, "EINVAL", "a link is not changed here, open its target instead", path)
+                send_error(req_id, "EINVAL", LINK_REFUSED, path)
                 return
             changed = [0]
 

@@ -563,6 +563,28 @@ class HeldItemChangeTests(HelperTestCase):
                                               "group": str(os.getegid()), "pin": self.pin(self.path("link"))}))
         self.assertEqual(err["code"], "EINVAL")
 
+    def links_of_every_kind(self):
+        os.makedirs(self.path("real"))
+        os.chmod(self.path("real"), 0o750)
+        self.file("real.txt")
+        os.mkfifo(self.path("fifo"))
+        os.chmod(self.path("fifo"), 0o640)
+        links = {"dirlink": "real", "filelink": "real.txt", "broken": "missing", "fifolink": "fifo"}
+        for name, target in links.items():
+            os.symlink(self.path(target), self.path(name))
+        return sorted(links)
+
+    def test_a_permission_change_for_a_link_of_any_kind_is_refused(self):
+        for name in self.links_of_every_kind():
+            for recursive in (False, True):
+                err = self.chmod(self.path(name), self.pin(self.path(name)), recursive=recursive)
+                self.assertEqual(err["t"], "error", name)
+                self.assertEqual(err["code"], "EINVAL", name)
+                self.assertEqual(err["message"], "a link is not changed here, open its target instead")
+        self.assertEqual(self.mode("real"), 0o750)
+        self.assertEqual(self.mode("real.txt"), 0o640)
+        self.assertEqual(self.mode("fifo"), 0o640)
+
 
 class PrivilegedOwnershipTests(HelperTestCase):
     def swap(self):
@@ -608,9 +630,22 @@ class PrivilegedOwnershipTests(HelperTestCase):
         gid = self.chown_during_a_swap("f.txt")
         self.assertEqual(self.checked_gids("f.txt"), [gid])
 
-    def test_a_folder_swapped_during_the_prompt_does_not_redirect_a_link(self):
-        gid = self.chown_during_a_swap("link")
-        self.assertEqual(self.checked_gids("link"), [gid])
+    def test_an_authenticated_change_of_a_link_is_refused_before_any_prompt(self):
+        self.fake()
+        os.makedirs(self.path("real"))
+        self.file("real.txt")
+        os.symlink(self.path("real"), self.path("dirlink"))
+        os.symlink(self.path("real.txt"), self.path("filelink"))
+        os.symlink(self.path("missing"), self.path("broken"))
+        for name in ("dirlink", "filelink", "broken"):
+            msgs = self.helper.call({"id": self.next_id(), "op": "chown", "path": self.path(name),
+                                     "group": str(os.getegid()), "privileged": True,
+                                     "pin": self.pin(self.path(name))})
+            err = self.terminal(msgs)
+            self.assertEqual(err["code"], "EINVAL", name)
+            self.assertEqual(err["message"], "a link is not changed here, open its target instead")
+        self.assertFalse(os.path.exists(self.log), "pkexec was never asked")
+
 
     def test_a_folder_swapped_during_the_prompt_does_not_redirect_a_folder(self):
         gid = self.chown_during_a_swap("dir")
