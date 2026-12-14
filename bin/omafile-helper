@@ -1267,8 +1267,6 @@ class CopyJob:
         except OSError as e:
             self.fail(src_path, e)
             return False
-        if self.on_other_drive(src_fd, lst, src_path):
-            return False
         target, replace, merged = self.place_target(lst, src_fd, dst_fd, dst_name, src_path, dst_path, "skip", True,
                                                     top)
         if target is None:

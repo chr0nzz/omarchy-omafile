@@ -584,6 +584,16 @@ print(json.dumps({"done": out[-1], "drive": os.listdir(sys.argv[3] + "/Trash/fil
         self.assertEqual(got["done"]["left"], 1)
         self.assertEqual(os.listdir(info), ["Dir.trashinfo"])
 
+    def test_a_move_within_a_drive_renames_an_item_with_its_own_device_number(self):
+        os.makedirs(self.path("shared", "volume"))
+        with open(self.path("shared", "volume", "a.txt"), "w") as f:
+            f.write("a")
+        self.helper.CopyJob.on_other_drive = lambda *args: True
+        done = self.run_op([self.path("shared", "volume")], self.path("dest"), is_move=True)
+        self.assertEqual((done["errors"], done["kept"]), ([], []))
+        self.assertTrue(os.path.exists(self.path("dest", "volume", "a.txt")), "a rename deletes nothing, so it is allowed")
+        self.assertFalse(os.path.exists(self.path("shared", "volume")))
+
     def test_delete_reports_what_it_could_not_remove(self):
         if os.geteuid() == 0:
             self.skipTest("root can remove anything")
