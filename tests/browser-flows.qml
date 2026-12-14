@@ -3668,6 +3668,59 @@ ShellRoot {
         compare(browser.dialogMode, "")
       }
 
+      function test_9zo_aTreeChangeSaysHowFarItGot() {
+        waitRows()
+        mock.statItems = {
+          "/tmp/docs": { kind: "d", size: 0, mtime: 200, atime: 200, ctime: 200,
+            mode: 16877, uid: 1000, gid: 1000, owner: "me", group: "me" }
+        }
+        mock.identityInfo = { uid: 1000, user: "me", groups: ["me", "wheel"], root: false,
+          allUsers: ["daemon", "me", "root"], allGroups: ["me", "wheel"] }
+        var docsIndex = -1
+        for (var di = 0; di < pane().rows.length; di++) if (pane().rows[di][0] === "docs") docsIndex = di
+        var results = [
+          { code: "EPERM", message: "Operation not permitted", path: "/tmp/docs", changed: 3,
+            failed: "/tmp/docs/sub/b" },
+          { done: { changed: 5, skipped: 2, skippedPaths: ["/tmp/docs/a", "/tmp/docs/c"] } }
+        ]
+        var expected = [
+          "Operation not permitted at /tmp/docs/sub/b. 3 items were already changed.",
+          "Could not open 2 folders inside, so what is in them was not changed: /tmp/docs/a"
+        ]
+        for (var n = 0; n < results.length; n++) {
+          mock.calls = []
+          browser.propsIdentity = null
+          pane().setCursor(docsIndex, false, false)
+          browser.showProperties(pane().cursorEntry())
+          tryVerify(function () { return browser.propsInfo !== null && browser.propsIdentity !== null }, 3000)
+          wait(200)
+          mouseClick(findChild(browser, "securityTab"))
+          wait(200)
+          var mode = findChild(browser, "modeText")
+          tryVerify(function () { return mode.text.indexOf("0755") === 0 }, 3000)
+          var boxes = []
+          var collect = function (item) {
+            if (item.objectName === "permBox") boxes.push(item)
+            for (var i = 0; i < item.children.length; i++) collect(item.children[i])
+          }
+          collect(findChild(browser, "dialogCard"))
+          mouseClick(boxes[0])
+          tryVerify(function () { return mode.text.indexOf("0355") === 0 }, 3000)
+          var flick = findChild(browser, "propsFlick")
+          flick.contentY = Math.max(0, flick.contentHeight - flick.height)
+          wait(200)
+          mouseClick(findChild(browser, "recursiveToggle"))
+          wait(200)
+          mock.modeResult = results[n]
+          mouseClick(findChild(browser, "applyPermissions"))
+          wait(200)
+          compare(mock.called("changeMode").args, ["/tmp/docs", 0, 256, true])
+          compare(findChild(browser, "propsPanel").errorText, expected[n])
+          mock.modeResult = ({})
+          browser.closeDialog()
+        }
+      }
+
       function test_8b_pickSaveNamesStayInTheFolder() {
         mock.calls = []
         browser.pickerRequest = { mode: "save", result: "/run/u.json", currentFolder: "/tmp", currentName: "x.txt" }

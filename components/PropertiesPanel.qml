@@ -287,7 +287,21 @@ Column {
   }
 
   function reasonOf(m) {
-    return String((m && m.message) || (m && m.code) || "Could not apply the change")
+    var text = String((m && m.message) || (m && m.code) || "Could not apply the change")
+    var home = String(Quickshell.env("HOME") || "")
+    if (m && m.failed && String(m.failed) !== String(m.path || "")) text = text + " at " + showFolder(String(m.failed), home)
+    if (m && Number(m.changed) > 0)
+      text = withNote(text, Model.formatCount(m.changed, "item was", "items were") + " already changed.")
+    return text
+  }
+
+  function skippedNote(m) {
+    var count = m ? Number(m.skipped) || 0 : 0
+    if (count <= 0) return ""
+    var first = m.skippedPaths && m.skippedPaths.length > 0 ? String(m.skippedPaths[0]) : ""
+    var home = String(Quickshell.env("HOME") || "")
+    return "Could not open " + Model.formatCount(count, "folder", "folders") + " inside, so what is in them was not changed"
+      + (first !== "" ? ": " + showFolder(first, home) : "")
   }
 
   function withNote(reason, note) {
@@ -312,8 +326,11 @@ Column {
     busy = true
     errorText = ""
     var written = null
+    var skipped = ""
     var settle = function (message) {
-      panel.errorText = message || ""
+      var text = message || ""
+      if (skipped !== "") text = text === "" ? skipped : panel.withNote(text, skipped)
+      panel.errorText = text
       panel.applied(job.path, function () { panel.busy = false })
     }
     var failed = function (m) { settle(panel.reasonOf(m)) }
@@ -336,12 +353,15 @@ Column {
         settle("")
         return
       }
-      job.service.changeOwner(job.path, job.owner, job.group, job.tree, job.privileged, job.pin,
-        function () { settle("") }, ownerFailed)
+      job.service.changeOwner(job.path, job.owner, job.group, job.tree, job.privileged, job.pin, function (m) {
+        if (skipped === "") skipped = panel.skippedNote(m)
+        settle("")
+      }, ownerFailed)
     }
     if (job.change !== null) {
-      job.service.changeMode(job.path, job.change.set, job.change.clear, job.tree, job.pin, false, function () {
+      job.service.changeMode(job.path, job.change.set, job.change.clear, job.tree, job.pin, false, function (m) {
         written = job.change
+        skipped = panel.skippedNote(m)
         changeOwnerNow()
       }, failed)
     } else changeOwnerNow()
