@@ -1501,6 +1501,25 @@ class FolderConflictTests(HelperTestCase):
         self.assertEqual(self.read("d/a"), "new")
         self.assertEqual(self.read("d/b/precious"), "keep")
 
+    def test_a_destination_replaced_during_the_prompt_is_asked_about_again(self):
+        self.write({"s/x.txt": "new", "d/x.txt": "old"})
+        req = self.next_id()
+        self.helper.send({"id": req, "op": "copy", "sources": [self.path("s/x.txt")], "dest": self.path("d"), "conflict": "ask"})
+        prompts = 0
+        while True:
+            msg = self.helper.q.get(timeout=10)
+            if msg.get("id") != req or msg["t"] not in ("conflict", "done", "error"):
+                continue
+            if msg["t"] != "conflict":
+                break
+            prompts += 1
+            if prompts == 1:
+                self.write({"d/x.tmp": "theirs"})
+                os.replace(self.path("d/x.tmp"), self.path("d/x.txt"))
+            self.helper.send({"id": req, "op": "resolve", "action": "overwrite" if prompts == 1 else "skip", "applyAll": False, "seq": msg["seq"]})
+        self.assertEqual(prompts, 2)
+        self.assertEqual(self.read("d/x.txt"), "theirs", "what was not shown is never replaced")
+
     def test_replace_for_all_on_a_file_never_replaces_a_folder_without_asking(self):
         self.write({"s/a.txt": "src", "s/DirA/new": "src", "s/DirB/new": "src",
                     "d/a.txt": "dst", "d/DirA/old": "dst", "d/DirB/old": "dst"})

@@ -608,6 +608,11 @@ def note_left(left, path_bytes, message):
         left.append({"path": to_str(path_bytes), "message": message})
 
 
+def same_node(now, then):
+    return (now is not None and then is not None and stat.S_IFMT(now.st_mode) == stat.S_IFMT(then.st_mode)
+            and (now.st_dev, now.st_ino) == (then.st_dev, then.st_ino))
+
+
 def same_content(now, then):
     return (stat.S_IFMT(now.st_mode) == stat.S_IFMT(then.st_mode)
             and (now.st_dev, now.st_ino, now.st_size, now.st_mtime_ns) == (then.st_dev, then.st_ino, then.st_size, then.st_mtime_ns))
@@ -1041,17 +1046,31 @@ class CopyJob:
             self.top["merged"] = result[2]
         return result
 
+    def settle_conflict(self, src_lst, dst_fd, dst_name, src_path, dst_path, same_action):
+        for _ in range(MAX_LINK_HOPS):
+            existing = lstat_at(dst_fd, dst_name)
+            if existing is None:
+                return None, None
+            if (existing.st_dev, existing.st_ino) == (src_lst.st_dev, src_lst.st_ino):
+                return existing, same_action
+            over_folder = stat.S_ISDIR(existing.st_mode)
+            both_dirs = over_folder and stat.S_ISDIR(src_lst.st_mode)
+            action = resolve_conflict(self.req_id, self.cancel_event, to_str(src_path), to_str(dst_path), dst_path,
+                                      self.conflict_mode, self.state, both_dirs, over_folder)
+            if same_node(lstat_at(dst_fd, dst_name), existing):
+                return existing, action
+        raise OSError(errno.ELOOP, "the item it would replace keeps changing")
+
     def place_target_inner(self, src_lst, src_fd, dst_fd, dst_name, src_path, dst_path, same_action, merge_dirs):
-        existing = lstat_at(dst_fd, dst_name)
+        try:
+            existing, action = self.settle_conflict(src_lst, dst_fd, dst_name, src_path, dst_path, same_action)
+        except OSError as e:
+            self.fail(src_path, e)
+            return None, False, False
         if existing is None:
             return dst_name, False, False
         over_folder = stat.S_ISDIR(existing.st_mode)
         both_dirs = over_folder and stat.S_ISDIR(src_lst.st_mode)
-        if (existing.st_dev, existing.st_ino) == (src_lst.st_dev, src_lst.st_ino):
-            action = same_action
-        else:
-            action = resolve_conflict(self.req_id, self.cancel_event, to_str(src_path), to_str(dst_path), dst_path,
-                                      self.conflict_mode, self.state, both_dirs, over_folder)
         if action == "merge" and both_dirs:
             return dst_name, False, True
         if action == "cancel":
