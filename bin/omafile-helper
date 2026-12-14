@@ -538,9 +538,32 @@ def copy_file_data(src_fd, dst_fd, progress_cb, cancel_event):
     return copied
 
 
+def process_umask():
+    try:
+        with open("/proc/self/status") as f:
+            for line in f:
+                if line.startswith("Umask:"):
+                    return int(line.split()[1], 8)
+    except (OSError, ValueError, IndexError):
+        pass
+    mask = os.umask(0o022)
+    os.umask(mask)
+    return mask
+
+
+UMASK = process_umask()
+
+
+def copied_mode(lst):
+    mode = stat.S_IMODE(lst.st_mode)
+    if lst.st_uid == os.geteuid():
+        return mode
+    return mode & ~(stat.S_ISUID | stat.S_ISGID) & ~UMASK
+
+
 def copy_meta_fd(fd, lst):
     try:
-        os.fchmod(fd, stat.S_IMODE(lst.st_mode))
+        os.fchmod(fd, copied_mode(lst))
     except OSError:
         pass
     try:

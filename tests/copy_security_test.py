@@ -292,6 +292,35 @@ class SymlinkDestinationTests(CopyFixture):
         self.assertFalse(os.path.exists(self.path("private", "report.txt")))
 
 
+class CopiedModeTests(CopyFixture):
+    def make(self):
+        with open(self.path("shared", "tool"), "w") as f:
+            f.write("#!/bin/sh\n")
+        os.chmod(self.path("shared", "tool"), 0o6777)
+        os.makedirs(self.path("shared", "box"))
+        os.chmod(self.path("shared", "box"), 0o2777)
+        return [self.path("shared", "tool"), self.path("shared", "box")]
+
+    def modes(self):
+        return [stat.S_IMODE(os.lstat(self.path("dest", n)).st_mode) for n in ("tool", "box")]
+
+    def test_a_copy_of_someone_elses_file_drops_setuid_and_setgid_and_follows_the_umask(self):
+        sources = self.make()
+        with mock.patch.object(os, "geteuid", return_value=os.geteuid() + 1):
+            done = self.run_op(sources, self.path("dest"))
+        self.assertEqual(done["errors"], [])
+        mask = os.umask(0o022)
+        os.umask(mask)
+        allowed = 0o777 & ~mask
+        self.assertEqual(self.modes(), [allowed, allowed])
+
+    def test_a_copy_of_your_own_file_keeps_its_mode(self):
+        sources = self.make()
+        done = self.run_op(sources, self.path("dest"))
+        self.assertEqual(done["errors"], [])
+        self.assertEqual(self.modes(), [0o6777, 0o2777])
+
+
 class CrossDriveMoveTests(CopyFixture):
     def cross_drive(self):
         real = self.helper.rename_noreplace
