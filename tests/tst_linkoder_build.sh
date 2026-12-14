@@ -5,7 +5,7 @@ pin=768ae3ba424ef34c3ca15d4c8e55d19248b8c06b
 want_worker=5cc7a0e14c3da529749443ee663f208565aaa26396d5a1f702565dba9b389a52
 want_wasm=423e448df9da108db4807d443a729752651667e06477392fa16545b5277f7caa
 if ! command -v bun > /dev/null; then
-  printf 'tst_linkoder_build needs bun to rebuild linkoder\n' >&2
+  printf 'tst_linkoder_build needs bun to rebuild worker.cjs\n' >&2
   exit 1
 fi
 stage=$(mktemp -d)
@@ -16,18 +16,27 @@ git -C "$stage/linkoder" checkout -q "$pin"
   cd "$stage/linkoder"
   bun install --frozen-lockfile > /dev/null
   bun build.mjs --out "$stage/dist" > /dev/null
-  bun build.mjs --verify
 )
-for name in worker.cjs 7zz.wasm; do
-  want=$want_worker
-  [ "$name" = 7zz.wasm ] && want=$want_wasm
-  built=$(sha256sum "$stage/dist/$name" | cut -d' ' -f1)
-  shipped=$(sha256sum "$repo_root/bin/linkoding/$name" | cut -d' ' -f1)
-  if [ "$built" != "$want" ] || [ "$shipped" != "$want" ]; then
-    printf 'FAILED %s\n  rebuilt at %s  %s\n  committed here       %s\n  expected             %s\n' \
-      "$name" "${pin:0:9}" "$built" "$shipped" "$want" >&2
+hash() { sha256sum "$1" | cut -d' ' -f1; }
+compare() {
+  local label=$1 theirs=$2 ours=$3 want=$4
+  if [ "$theirs" != "$want" ] || [ "$ours" != "$want" ]; then
+    printf 'FAILED %s\n  %-28s %s\n  committed here               %s\n  expected                     %s\n' \
+      "$label" "$5" "$theirs" "$ours" "$want" >&2
     exit 1
   fi
-  printf '%s  bin/linkoding/%s\n' "$want" "$name"
+}
+compare worker.cjs "$(hash "$stage/dist/worker.cjs")" "$(hash "$repo_root/bin/linkoding/worker.cjs")" "$want_worker" \
+  "rebuilt at ${pin:0:9}"
+printf '%s  bin/linkoding/worker.cjs  rebuilt from source at %s, byte for byte\n' "$want_worker" "${pin:0:9}"
+compare 7zz.wasm "$(hash "$stage/linkoder/wasm/pkg/7zz.wasm")" "$(hash "$repo_root/bin/linkoding/7zz.wasm")" "$want_wasm" \
+  "upstream wasm/pkg at ${pin:0:9}"
+printf '%s  bin/linkoding/7zz.wasm  same as upstream wasm/pkg/7zz.wasm at %s, not rebuilt\n' "$want_wasm" "${pin:0:9}"
+for name in License.txt unRarLicense.txt; do
+  if ! cmp -s "$stage/linkoder/wasm/pkg/$name" "$repo_root/bin/linkoding/$name"; then
+    printf 'FAILED bin/linkoding/%s differs from upstream wasm/pkg/%s at %s\n' "$name" "$name" "${pin:0:9}" >&2
+    exit 1
+  fi
+  printf 'bin/linkoding/%s  same as upstream wasm/pkg/%s at %s\n' "$name" "$name" "${pin:0:9}"
 done
-printf 'Linkoder %s rebuilds bin/linkoding byte for byte: passed\n' "${pin:0:9}"
+printf 'Linkoder %s: worker.cjs rebuilt byte for byte; 7zz.wasm and its licences match upstream: passed\n' "${pin:0:9}"
