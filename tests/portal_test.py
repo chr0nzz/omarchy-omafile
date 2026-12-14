@@ -421,6 +421,7 @@ class EnableTests(unittest.TestCase):
                 mock.patch.object(setup, "ELEVATORS", ((pkexec, False),)),
                 mock.patch.object(setup, "gi_available", return_value=True),
                 mock.patch.object(setup, "reload_services"),
+                mock.patch.object(setup, "print", create=True),
                 mock.patch.dict(os.environ, {"HOME": self.home, "PATH": "/usr/bin:/bin"}, clear=True)]
 
     def run_with(self, patches, action):
