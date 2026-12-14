@@ -11,7 +11,7 @@ const Model = require('./load.js')('Model.js');
 function service() {
   const source = fs.readFileSync(path.join(__dirname, '..', 'Service.qml'), 'utf8');
   const requests = [];
-  const c = vm.createContext({ Model, undoStack: [], redoStack: [], transfers: [], _transferOwners: {} });
+  const c = vm.createContext({ Model, undoStack: [], redoStack: [], transfers: [], _transferOwners: {}, _pending: {} });
   c.root = c;
   for (const name of ['beginTransfer', 'transferOwner', 'createdPairs', 'createdPaths', 'okPaths', 'trashNames',
     'moveBack', 'applyReverse', 'applyForward', 'recordUndo', 'makeLink', 'recordTransferUndo', 'cancel',
