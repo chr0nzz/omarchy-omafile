@@ -35,6 +35,10 @@ class TrashSecurityTests(unittest.TestCase):
     def roots(self):
         return [(os.fsencode(self.files), os.fsencode(self.info))]
 
+    def item(self, name):
+        st = os.stat(self.files)
+        return {"name": name, "files": str(self.files), "dev": str(st.st_dev), "ino": str(st.st_ino)}
+
     def add_good(self, name):
         (self.files / name).write_text("kept")
         (self.info / (name + ".trashinfo")).write_text(info_body(str(Path(self.tmp.name) / "restored" / name)))
@@ -92,7 +96,7 @@ class TrashSecurityTests(unittest.TestCase):
         done = {}
         with patch.object(self.helper, "list_trash_roots", return_value=self.roots()), \
                 patch.object(self.helper, "send_done", side_effect=lambda req_id, **kw: done.update(kw)):
-            self.helper.op_restore({"id": 2, "items": ["big"]})
+            self.helper.op_restore({"id": 2, "items": [self.item("big")]})
         self.assertEqual(done["results"], [{"path": "big", "ok": False, "message": "invalid trashinfo"}])
         self.assertTrue((self.files / "big").exists())
 
@@ -101,7 +105,7 @@ class TrashSecurityTests(unittest.TestCase):
         done = {}
         with patch.object(self.helper, "list_trash_roots", return_value=self.roots()), \
                 patch.object(self.helper, "send_done", side_effect=lambda req_id, **kw: done.update(kw)):
-            self.helper.op_restore({"id": 3, "items": ["back.txt"]})
+            self.helper.op_restore({"id": 3, "items": [self.item("back.txt")]})
         self.assertTrue(done["results"][0]["ok"], done["results"])
         self.assertTrue((Path(self.tmp.name) / "restored" / "back.txt").exists())
 

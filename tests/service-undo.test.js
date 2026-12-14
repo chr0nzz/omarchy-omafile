@@ -15,7 +15,7 @@ function service() {
   c.root = c;
   for (const name of ['beginTransfer', 'transferOwner', 'createdPairs', 'createdPaths', 'okPaths', 'trashNames',
     'moveBack', 'applyReverse', 'applyForward', 'recordUndo', 'makeLink', 'recordTransferUndo', 'cancel',
-    'cancelTransfer']) {
+    'cancelTransfer', 'trashPaths', 'trashItemsFor', 'restoreFromTrash', 'applyTrashSummary']) {
     const match = source.match(new RegExp('^  function ' + name + '\\([^]*?^  }', 'm'));
     vm.runInContext(match[0], c);
   }
@@ -25,8 +25,14 @@ function service() {
   c.refreshTrash = () => {};
   c.released = [];
   c.releasePending = id => c.released.push(id);
+  c.trashRoots = [];
+  c.trashFilesPath = () => '/home/me/.local/share/Trash/files';
+  c.syncTrashWatches = () => {};
   return { c, requests };
 }
+
+const usb = { files: '/run/media/me/USB/.Trash-1000/files', dev: '2081', ino: '12' };
+const home = { files: '/home/me/.local/share/Trash/files', dev: '64768', ino: '99' };
 
 const plain = value => JSON.parse(JSON.stringify(value));
 
@@ -84,6 +90,37 @@ test('a cancelled transfer that finished nothing records no undo', () => {
   c.beginTransfer('copy', ['/src/a'], '/dest', 'ask', null);
   requests[0].handlers.onError({ id: 1, t: 'error', code: 'ECANCELED', created: [] });
   assert.equal(c.undoStack.length, 0);
+});
+
+test('undoing a trash restores from the trash folder the item went to', () => {
+  const { c, requests } = service();
+  c.trashPaths(['/run/media/me/USB/work/report.pdf'], null, null);
+  requests[0].handlers.onDone({ results: [{ path: '/run/media/me/USB/work/report.pdf', ok: true, trashinfo: 'report.pdf', trash: usb }] });
+  c.applyReverse(c.undoStack[0], () => {}, () => {});
+  assert.deepEqual(plain(requests[1].payload), { op: 'restore', items: [Object.assign({ name: 'report.pdf' }, usb)] });
+});
+
+test('the trash view restores from the trash folder it shows', () => {
+  const { c, requests } = service();
+  c.trashRoots = [home, usb];
+  c.restoreFromTrash(['/run/media/me/USB/.Trash-1000/files/report.pdf', '/home/me/.local/share/Trash/files/a b'], null, null);
+  assert.deepEqual(plain(requests[0].payload), { op: 'restore', items: [
+    Object.assign({ name: 'report.pdf' }, usb), Object.assign({ name: 'a b' }, home)] });
+});
+
+test('a trash folder not seen yet is looked up before restoring', () => {
+  const { c, requests } = service();
+  let failed = null;
+  c.restoreFromTrash(['/run/media/me/USB/.Trash-1000/files/report.pdf'], null, m => { failed = m; });
+  assert.equal(requests[0].payload.op, 'trashinfo');
+  requests[0].handlers.onData({ t: 'trash', count: 1, roots: [usb], infoDirs: [] });
+  requests[0].handlers.onDone({});
+  assert.deepEqual(plain(requests[1].payload.items), [Object.assign({ name: 'report.pdf' }, usb)]);
+  c.restoreFromTrash(['/mnt/other/.Trash-1000/files/x'], null, m => { failed = m; });
+  requests[2].handlers.onData({ t: 'trash', count: 1, roots: [usb], infoDirs: [] });
+  requests[2].handlers.onDone({});
+  assert.equal(requests.length, 3, 'nothing is restored from an unknown trash');
+  assert.equal(failed.message, 'That trash folder is not available');
 });
 
 test('the window that started a transfer owns its conflicts', () => {

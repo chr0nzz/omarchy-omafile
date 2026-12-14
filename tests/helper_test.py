@@ -2246,7 +2246,8 @@ class TrashTests(HelperTestCase):
         self.assertIn("[Trash Info]", content)
         self.assertIn("Path=%s" % target, content)
         self.assertRegex(content, r"DeletionDate=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}")
-        restore_msgs = self.helper.call({"id": self.next_id(), "op": "restore", "items": ["throwaway.txt.trashinfo"]})
+        item = dict(done["results"][0]["trash"], name="throwaway.txt.trashinfo")
+        restore_msgs = self.helper.call({"id": self.next_id(), "op": "restore", "items": [item]})
         rdone = self.terminal(restore_msgs)
         self.assertEqual(rdone["t"], "done")
         self.assertTrue(rdone["results"][0]["ok"])
@@ -2318,6 +2319,45 @@ class TrashTests(HelperTestCase):
         after_names = set(item["name"] for item in after_info["items"])
         self.assertNotIn("t1.txt", after_names)
         self.assertNotIn("t2.txt", after_names)
+
+    def test_restore_comes_from_the_trash_the_item_went_to(self):
+        os.makedirs(self.path("old"))
+        with open(self.path("old", "report.pdf"), "w") as f:
+            f.write("old report")
+        first = self.terminal(self.helper.call({"id": self.next_id(), "op": "trash", "paths": [self.path("old", "report.pdf")]}))
+        self.assertEqual(first["results"][0]["trash"]["files"], os.path.join(self.data_home, "Trash", "files"))
+        volume = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, volume, True)
+        trash = os.path.join(volume, ".Trash-%d" % os.getuid())
+        os.makedirs(os.path.join(trash, "files"))
+        os.makedirs(os.path.join(trash, "info"))
+        os.makedirs(os.path.join(volume, "work"))
+        with open(os.path.join(trash, "files", "report.pdf"), "w") as f:
+            f.write("new report")
+        with open(os.path.join(trash, "info", "report.pdf.trashinfo"), "w") as f:
+            f.write("[Trash Info]\nPath=%s\nDeletionDate=2026-10-01T00:00:00\n" % os.path.join(volume, "work", "report.pdf"))
+        mounts = os.path.join(volume, "mounts")
+        with open(mounts, "w") as f:
+            f.write("tmpfs %s tmpfs rw 0 0\n" % volume)
+        self.helper.close()
+        self.helper = Helper(env={"XDG_DATA_HOME": self.data_home}, overrides={"mounts_file": mounts})
+        msgs = self.helper.call({"id": self.next_id(), "op": "trashinfo"})
+        roots = [m for m in msgs if m["t"] == "trash"][0]["roots"]
+        drive = [r for r in roots if r["files"] == os.path.join(trash, "files")][0]
+        self.assertEqual(drive["ino"], str(os.stat(os.path.join(trash, "files")).st_ino))
+        done = self.terminal(self.helper.call({"id": self.next_id(), "op": "restore", "items": [dict(drive, name="report.pdf")]}))
+        self.assertTrue(done["results"][0]["ok"], done)
+        with open(os.path.join(volume, "work", "report.pdf")) as f:
+            self.assertEqual(f.read(), "new report")
+        self.assertFalse(os.path.exists(self.path("old", "report.pdf")), "the other trash is left alone")
+
+    def test_restore_without_the_trash_folder_is_refused(self):
+        with open(self.path("note.txt"), "w") as f:
+            f.write("x")
+        self.helper.call({"id": self.next_id(), "op": "trash", "paths": [self.path("note.txt")]})
+        done = self.terminal(self.helper.call({"id": self.next_id(), "op": "restore", "items": ["note.txt"]}))
+        self.assertFalse(done["results"][0]["ok"])
+        self.assertFalse(os.path.exists(self.path("note.txt")))
 
     def test_emptytrash_reports_what_it_could_not_remove_and_keeps_its_trashinfo(self):
         if is_root():
@@ -2398,8 +2438,10 @@ class TrashTests(HelperTestCase):
             self.assertNotIn("private.txt", [item["name"] for item in info["items"]])
             self.assertEqual(self.terminal(self.helper.call({"id": self.next_id(), "op": "emptytrash"}))["t"], "done")
             self.assertTrue(os.path.exists(private), "emptying the trash never follows a symlinked drive trash")
-            msgs = self.helper.call({"id": self.next_id(), "op": "restore", "items": ["private.txt"]})
-            self.assertFalse(self.terminal(msgs)["results"][0]["ok"])
+            st = os.stat(os.path.join(outside, "files"))
+            item = {"name": "private.txt", "files": os.path.join(outside, "files"), "dev": str(st.st_dev), "ino": str(st.st_ino)}
+            msgs = self.helper.call({"id": self.next_id(), "op": "restore", "items": [item]})
+            self.assertEqual(self.terminal(msgs)["results"][0]["message"], "that trash folder is not available")
             self.assertTrue(os.path.exists(private))
         finally:
             shutil.rmtree(volume, ignore_errors=True)

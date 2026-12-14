@@ -1350,11 +1350,16 @@ ShellRoot {
 
         pane().setCursor(1, false, false)
         browser.menuEntry = pane().cursorEntry()
-        var restoring = browser.menuEntry.name
+        var restoring = browser.menuEntry.path
         browser.menuActions = browser.contextActions(browser.menuEntry)
         menuItem("Restore")
-        compare(mock.called("restoreFromTrash").args[0], [restoring])
+        compare(mock.called("restoreFromTrash").args[0], [restoring], "the trash folder goes with the name")
         compare(browser.statusText, "1 item restored")
+        mock.restoreResults = [{ path: restoring, ok: false, message: "File exists" }]
+        browser.menuActions = browser.contextActions(browser.menuEntry)
+        menuItem("Restore")
+        compare(browser.statusText, "Restored 0 of 1: File exists")
+        mock.restoreResults = null
 
         waitRows()
         mock.calls = []

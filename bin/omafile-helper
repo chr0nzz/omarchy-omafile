@@ -1530,6 +1530,11 @@ def reserve_trash_name(info_fd, base_bytes, start=0):
             n += 1
 
 
+def trash_root_identity(files_fd, files_dir):
+    st = os.fstat(files_fd)
+    return {"files": to_str(files_dir), "dev": str(st.st_dev), "ino": str(st.st_ino)}
+
+
 def fd_path(dir_fd, name):
     return b"/proc/self/fd/%d/%s" % (dir_fd, name)
 
@@ -1559,6 +1564,8 @@ def trash_one(src):
         os.lstat(name, dir_fd=pfd)
         files_fd, info_fd, top = trash_fds_for(pfd)
         try:
+            files_dir = home_trash_dirs()[0] if top is None else os.path.join(top, volume_trash_name(), b"files")
+            identity = trash_root_identity(files_fd, files_dir)
             real_parent = real_dir(pfd)
             full = os.path.join(real_parent, name)
             path_for_info = full if top is None else os.path.relpath(full, top)
@@ -1578,7 +1585,7 @@ def trash_one(src):
                         if e.errno != errno.EXDEV:
                             raise
                         move_across(pfd, name, files_fd, candidate)
-                    return candidate
+                    return candidate, identity
                 except PartlyMoved:
                     raise
                 except OSError as e:
@@ -1602,8 +1609,8 @@ def op_trash(req):
     results = []
     for p in paths:
         try:
-            candidate = trash_one(to_bytes(p))
-            results.append({"path": p, "ok": True, "trashinfo": to_str(candidate)})
+            candidate, identity = trash_one(to_bytes(p))
+            results.append({"path": p, "ok": True, "trashinfo": to_str(candidate), "trash": identity})
         except OSError as e:
             results.append({"path": p, "ok": False, "message": e.strerror or str(e)})
     send_done(req_id, results=results)
@@ -1757,17 +1764,31 @@ def restore_one(name_in_trash, files_fd, info_fd, is_home):
     return orig, None
 
 
+def restore_request(item):
+    if not isinstance(item, dict):
+        return None, None
+    name, dev, ino = item.get("name"), item.get("dev"), item.get("ino")
+    if not all(isinstance(v, str) and v for v in (name, dev, ino)):
+        return None, None
+    name = to_bytes(name)
+    if name.endswith(b".trashinfo"):
+        name = name[:-len(b".trashinfo")]
+    return name, (dev, ino)
+
+
 def op_restore(req):
     req_id = req["id"]
     items = req.get("items") or []
     results = []
     roots = list_trash_roots()
     for item in items:
-        item_bytes = to_bytes(item) if isinstance(item, str) else b""
-        if item_bytes.endswith(b".trashinfo"):
-            item_bytes = item_bytes[:-len(b".trashinfo")]
+        item_bytes, key = restore_request(item)
+        label = to_str(item_bytes) if item_bytes is not None else (item if isinstance(item, str) else "")
+        if key is None:
+            results.append({"path": label, "ok": False, "message": "the trash folder it is in is required"})
+            continue
         if not valid_leaf(item_bytes):
-            results.append({"path": item, "ok": False, "message": "not found"})
+            results.append({"path": label, "ok": False, "message": "not found"})
             continue
         found = False
         for index, (files_dir, info_dir) in enumerate(roots):
@@ -1776,23 +1797,27 @@ def op_restore(req):
             except OSError:
                 continue
             try:
-                if lstat_at(info_fd, item_bytes + b".trashinfo") is None:
+                st = os.fstat(files_fd)
+                if (str(st.st_dev), str(st.st_ino)) != key:
                     continue
                 found = True
+                if lstat_at(info_fd, item_bytes + b".trashinfo") is None:
+                    results.append({"path": label, "ok": False, "message": "not found"})
+                    break
                 try:
                     orig, problem = restore_one(item_bytes, files_fd, info_fd, index == 0)
                     if problem:
-                        results.append({"path": item, "ok": False, "message": problem})
+                        results.append({"path": label, "ok": False, "message": problem})
                     else:
                         results.append({"path": to_str(orig), "ok": True})
                 except OSError as e:
-                    results.append({"path": item, "ok": False, "message": e.strerror or str(e)})
+                    results.append({"path": label, "ok": False, "message": e.strerror or str(e)})
                 break
             finally:
                 os.close(files_fd)
                 os.close(info_fd)
         if not found:
-            results.append({"path": item, "ok": False, "message": "not found"})
+            results.append({"path": label, "ok": False, "message": "that trash folder is not available"})
     send_done(req_id, results=results)
 
 
@@ -1806,12 +1831,14 @@ def op_trashinfo(req):
     items = []
     count = 0
     total_bytes = 0
+    identities = []
     for index, (files_dir, info_dir) in enumerate(roots):
         try:
             files_fd, info_fd = trash_root_fds(index, files_dir, info_dir)
         except OSError:
             continue
         try:
+            identities.append(trash_root_identity(files_fd, files_dir))
             try:
                 names = os.listdir(fd_path(info_fd, b"."))
             except OSError:
@@ -1848,7 +1875,7 @@ def op_trashinfo(req):
             os.close(files_fd)
             os.close(info_fd)
     watch_dirs = [to_str(info_dir) for _, info_dir in roots]
-    msg = {"id": req_id, "t": "trash", "count": count, "bytes": total_bytes, "infoDirs": watch_dirs}
+    msg = {"id": req_id, "t": "trash", "count": count, "bytes": total_bytes, "infoDirs": watch_dirs, "roots": identities}
     if want_items:
         msg["items"] = items
     emit(msg)

@@ -298,6 +298,7 @@ class PathSafetyTests(unittest.TestCase):
         with Capture(self.helper) as cap:
             self.helper.op_trash({"id": 1, "paths": [str(path)]})
         self.assertTrue(cap.done[0]["results"][0]["ok"], cap.done)
+        self.last_trash = cap.done[0]["results"][0]["trash"]
         return cap.done[0]["results"][0]["trashinfo"]
 
     def test_restore_never_replaces_a_file_that_came_back(self):
@@ -306,8 +307,9 @@ class PathSafetyTests(unittest.TestCase):
         name = self.trash(target)
         target.write_text("new")
         with Capture(self.helper) as cap:
-            self.helper.op_restore({"id": 2, "items": [name]})
+            self.helper.op_restore({"id": 2, "items": [dict(self.last_trash, name=name)]})
         self.assertFalse(cap.done[0]["results"][0]["ok"])
+        self.assertEqual(cap.done[0]["results"][0]["message"], "File exists")
         self.assertEqual(target.read_text(), "new")
         self.assertTrue((self.data_home / "Trash" / "files" / name).exists())
 

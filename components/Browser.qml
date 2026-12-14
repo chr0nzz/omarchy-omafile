@@ -1055,23 +1055,30 @@ Item {
     service.deletePaths(paths, function () { root.refreshPanes() }, null)
     statusText = Model.formatCount(paths.length, "item deleted", "items deleted")
   }
+  function firstProblem(results) {
+    var list = results || []
+    for (var i = 0; i < list.length; i++)
+      if (list[i] && list[i].ok === false) return ": " + String(list[i].message || "failed")
+    return ""
+  }
   function restorablePaths() {
     var p = activePane()
     var paths = p.selectedPaths()
     if (paths.length === 0 && p.cursorEntry()) paths = [p.cursorEntry().path]
-    return Model.trashItemNames(paths, trashRoot())
+    var top = trashRoot()
+    return paths.filter(function (path) { return Model.trashItemNames([path], top).length === 1 })
   }
   function doRestore() {
     if (!pickAllows("restore")) return
-    var names = restorablePaths()
-    if (names.length === 0 || !service) return
-    service.restoreFromTrash(names, function (m) {
+    var paths = restorablePaths()
+    if (paths.length === 0 || !service) return
+    service.restoreFromTrash(paths, function (m) {
       var ok = 0
       var results = m && m.results ? m.results : []
       for (var i = 0; i < results.length; i++) if (results[i].ok) ok++
-      root.statusText = ok === names.length
+      root.statusText = ok === paths.length
         ? Model.formatCount(ok, "item restored", "items restored")
-        : "Restored " + ok + " of " + names.length
+        : "Restored " + ok + " of " + paths.length + root.firstProblem(results)
       root.refreshPanes()
     }, function (m) {
       root.statusText = String(m && m.message ? m.message : "Could not restore")

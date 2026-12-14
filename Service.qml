@@ -33,6 +33,7 @@ Item {
   property var userDirs: ({})
   property int trashCount: 0
   property real trashBytes: 0
+  property var trashRoots: []
   property bool uiVisible: false
   property var recent: []
   signal recentHistoryChanged()
@@ -863,7 +864,11 @@ Item {
   function trashNames(m) {
     var out = []
     var results = (m && m.results) || []
-    for (var i = 0; i < results.length; i++) if (results[i].ok && results[i].trashinfo) out.push(String(results[i].trashinfo))
+    for (var i = 0; i < results.length; i++) {
+      var r = results[i]
+      if (r.ok && r.trashinfo && r.trash)
+        out.push({ name: String(r.trashinfo), files: String(r.trash.files), dev: String(r.trash.dev), ino: String(r.trash.ino) })
+    }
     return out
   }
 
@@ -950,10 +955,7 @@ Item {
   function trashPaths(paths, onDone, onError) {
     return request({ op: "trash", paths: paths }, {
       onDone: function (m) {
-        var names = []
-        var results = m.results || []
-        for (var i = 0; i < results.length; i++)
-          if (results[i].ok && results[i].trashinfo) names.push(results[i].trashinfo)
+        var names = root.trashNames(m)
         if (names.length > 0)
           root.recordUndo({
             kind: "trash", paths: paths.slice(), trashinfo: names,
@@ -973,9 +975,39 @@ Item {
     })
   }
 
-  function restoreFromTrash(names, onDone, onError) {
-    return request({ op: "restore", items: names }, {
-      onDone: function (m) { refreshTrash(); if (onDone) onDone(m) },
+  function trashItemsFor(paths) {
+    var items = []
+    for (var i = 0; i < paths.length; i++) {
+      var path = Model.normalizePath(String(paths[i]))
+      var top = Model.trashRootOf(path, trashFilesPath())
+      var found = null
+      for (var r = 0; r < trashRoots.length; r++)
+        if (top !== "" && Model.normalizePath(String(trashRoots[r].files)) === top) found = trashRoots[r]
+      if (!found) return null
+      items.push({ name: Model.basename(path), files: String(found.files), dev: String(found.dev), ino: String(found.ino) })
+    }
+    return items
+  }
+
+  function restoreFromTrash(paths, onDone, onError) {
+    function send(items) {
+      request({ op: "restore", items: items }, {
+        onDone: function (m) { refreshTrash(); if (onDone) onDone(m) },
+        onError: onError
+      })
+    }
+    var items = trashItemsFor(paths)
+    if (items !== null) {
+      send(items)
+      return
+    }
+    request({ op: "trashinfo" }, {
+      onData: function (m) { if (m.t === "trash") root.applyTrashSummary(m) },
+      onDone: function () {
+        var fresh = root.trashItemsFor(paths)
+        if (fresh !== null) send(fresh)
+        else if (onError) onError({ message: "That trash folder is not available" })
+      },
       onError: onError
     })
   }
@@ -986,14 +1018,16 @@ Item {
     })
   }
 
+  function applyTrashSummary(m) {
+    trashCount = Number(m.count) || 0
+    trashBytes = Number(m.bytes) || 0
+    trashRoots = m.roots || []
+    syncTrashWatches(m.infoDirs || [])
+  }
+
   function refreshTrash() {
     request({ op: "trashinfo" }, {
-      onData: function (m) {
-        if (m.t !== "trash") return
-        root.trashCount = Number(m.count) || 0
-        root.trashBytes = Number(m.bytes) || 0
-        root.syncTrashWatches(m.infoDirs || [])
-      }
+      onData: function (m) { if (m.t === "trash") root.applyTrashSummary(m) }
     })
   }
 
