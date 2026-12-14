@@ -618,6 +618,7 @@ Column {
       }
 
       Text {
+        id: ownerChangeLabel
         objectName: "ownerChangeLabel"
         textFormat: Text.PlainText
         visible: !panel.ownerChangeEnabled
@@ -682,6 +683,7 @@ Column {
       }
 
       Text {
+        id: groupChangeLabel
         objectName: "groupChangeLabel"
         textFormat: Text.PlainText
         visible: !panel.groupChangeEnabled
