@@ -45,8 +45,14 @@ class ArchiveLayers(unittest.TestCase):
         def confirm(message):
             self.notices.append(message)
             return self.answer
+        if action == "move" and "identity" not in fields:
+            fields["identity"] = self.listed(fields.get("nested", ""))
         return z.process(self.exe, dict(action=action, path=str(self.archive), dest=str(self.dest), **fields),
                          threading.Event(), None, deliver, confirm)
+
+    def listed(self, nested=""):
+        return z.process(self.exe, dict(action="list", path=str(self.archive), nested=nested),
+                         threading.Event(), None, None)["identity"]
 
     def bundle(self, link=False):
         buf = io.BytesIO()
@@ -193,7 +199,8 @@ class ArchiveLayers(unittest.TestCase):
             return {}
         try:
             result = z.process(self.exe, dict(action="move", path=str(self.archive), dest=str(self.dest), nested=inside,
-                                              members=["tree/one"], folder="tree"), event, None, deliver, lambda m: True)
+                                              members=["tree/one"], folder="tree", identity=self.listed(inside)),
+                               event, None, deliver, lambda m: True)
         finally:
             self.request("closeInside", nested=inside)
         self.assertTrue(result["sourceRetained"])
@@ -201,6 +208,22 @@ class ArchiveLayers(unittest.TestCase):
         self.assertEqual((self.dest / "one").read_bytes(), b"one")
         self.assertEqual(self.archive.read_bytes(), before)
         self.assertFalse(list(self.base.glob(".omafile-*")))
+
+    def test_a_nested_move_needs_the_identity_of_the_archive_it_listed(self):
+        self.bundle()
+        before = self.archive.read_bytes()
+        inside = self.request("openInside", member="bundle.tar")["nested"]
+        try:
+            listed = self.listed(inside)
+            info = self.archive.stat()
+            self.assertEqual(str(info.st_ino), listed["ino"])
+            self.assertEqual(str(info.st_mtime_ns), listed["mtimeNs"])
+            with self.assertRaisesRegex(z.ArchiveStale, "changed since it was listed"):
+                self.request("move", nested=inside, members=["tree/one"], folder="tree", identity=dict(listed, ino="1"))
+        finally:
+            self.request("closeInside", nested=inside)
+        self.assertEqual(self.archive.read_bytes(), before)
+        self.assertEqual([], os.listdir(self.dest))
 
     def test_open_inside_refuses_a_shared_runtime_folder(self):
         self.bundle()

@@ -5784,6 +5784,8 @@ def op_sevenzip(req, event):
         send_done(req_id, **result)
     except DeliveryReported:
         pass
+    except sevenzip.ArchiveStale as e:
+        send_error(req_id, "ESTALE", str(e))
     except (ValueError, OSError) as e:
         send_error(req_id, "ECANCELED" if event.is_set() else "E7ZIP", str(e))
     finally:

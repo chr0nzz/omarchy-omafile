@@ -25,6 +25,21 @@ class ArchiveError(ValueError):
     pass
 
 
+class ArchiveStale(ArchiveError):
+    pass
+
+
+def identity(version):
+    return dict(zip(("dev", "ino", "size", "mtimeNs"), map(str, version[:4])))
+
+
+def require_identity(req, version):
+    if not isinstance(req.get("identity"), dict):
+        raise ArchiveStale("List the archive before changing it")
+    if req["identity"] != identity(version):
+        raise ArchiveStale("The archive changed since it was listed; nothing was changed")
+
+
 def member(name):
     if os.sep == "\\":
         name = name.replace("\\", "/")
@@ -857,7 +872,7 @@ def root_index(exe, path, password, event, warn):
 def directory_page(exe, path, req, event, warn, layer):
     password = req.get("password", "")
     index = read_index(exe, path, event, password, False, warn, layer) if layer else root_index(exe, path, password, event, warn)
-    kind, rows, _, multi, protected = index
+    kind, rows, version, multi, protected = index
     folder = member(req["folder"]) if req.get("folder") else ""
     if folder and not rows.get(folder, {}).get("folder"):
         folder = ""
@@ -874,7 +889,8 @@ def directory_page(exe, path, req, event, warn, layer):
     last = max(total - 1, 0) // PAGE_SIZE
     page = max(0, min(int(req.get("page", 0)), last))
     return dict(kind=kind, folder=folder, rows=matches[page*PAGE_SIZE:(page+1)*PAGE_SIZE], page=page,
-                pages=last+1, total=total, multipart=multi, protected=protected)
+                pages=last+1, total=total, multipart=multi, protected=protected,
+                identity=identity(layer.version if layer else version))
 
 
 WARNING_LIMIT = 50
@@ -964,6 +980,8 @@ def process_at(exe, req, event, conflict, deliver, warn, original, layer=None, p
             raise ArchiveError("An archive with this name already exists")
     else:
         kind, rows, version, multi, protected = read_index(exe, path, event, req.get("password", ""), action in ("extract", "move"), warn if action in ("list", "extract", "move") else None, layer)
+    if action in ("add", "move"):
+        require_identity(req, version)
     writing = action in ("create", "add", "move")
     writable = formats(exe, event)["formats"] if writing else {}
     codec = req.get("compression", "")

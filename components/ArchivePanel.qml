@@ -45,6 +45,7 @@ C.Popup {
   property string pendingAction: ""
   property var incoming: []
   property bool mutableArchive: false
+  property var identity: null
   property string details: ""
   property var filtered: []
   readonly property int count: Object.keys(chosen).length
@@ -75,7 +76,7 @@ C.Popup {
   function start(which, targets) {
     if (job) return
     dropLayers(); logText = ""; tarMode = ""; extractThreads.value = 0
-    mode = which; sources = targets.map(t => t.path); folder = ""; kind = ""; page = 0; pages = 1; total = 0; filtered = []
+    mode = which; sources = targets.map(t => t.path); folder = ""; kind = ""; page = 0; pages = 1; total = 0; filtered = []; identity = null
     chosen = ({}); anchorIndex = -1; collision = null; pendingAction = ""; incoming = []; search.text = ""
     path = targets[0].path; destination.text = Model.dirname(path); message = ""; details = ""
     singleFileName = targets.length === 1 && !targets[0].isDir && !targets[0].isLink ? targets[0].name || Model.basename(path) : ""
@@ -171,7 +172,8 @@ C.Popup {
       onError: m => {
         if (current !== generation) { if (mutating) settled(action, archive, null, m); return }
         job = 0; reading = false; collision = null; percent = -1; message = clipped(m.message || "7-Zip failed", 1000)
-        if (action === "list") { kind = ""; filtered = []; chosen = ({}); total = 0; mutableArchive = false }
+        if (action === "list") { kind = ""; filtered = []; chosen = ({}); total = 0; mutableArchive = false; identity = null }
+        if (m.code === "ESTALE" && mode === "view") { pendingAction = ""; reload(message) }
       }
     })
   }
@@ -189,7 +191,7 @@ C.Popup {
     if (requestedPage === undefined) { chosen = ({}); requestedPage = 0 }
     anchorIndex = -1
     request("list", {page: requestedPage, query: search.text}, m => {
-      kind = m.kind; filtered = m.rows; page = m.page; pages = m.pages; total = m.total; folder = m.folder
+      kind = m.kind; filtered = m.rows; page = m.page; pages = m.pages; total = m.total; folder = m.folder; identity = m.identity || null
       mutableArchive = (!layer || layer.writable) && !m.multipart && !m.protected && ["7z","zip","tar","wim"].includes(kind)
       list.positionViewAtBeginning(); message = clipped(note || joined(m.warnings), 1000)
     })
@@ -209,6 +211,7 @@ C.Popup {
     const fields = { dest: destination.text, threads: extractThreads.value }
     if (compressedTar) fields.tarMode = tarMode
     if (mode !== "extract") fields.members = Object.keys(chosen).map(k => k.slice(1))
+    if (move) fields.identity = identity
     request(move ? "move" : "extract", fields, m => {
       browser.activePane().refresh()
       const note = m.nothingExtracted ? "Nothing extracted to " + destination.text : m.sourceRetained ? "Copied out; archive left unchanged" : message || (move ? "Moved to " : mode === "view" ? "Copied to " : "Extracted to ") + destination.text
@@ -398,7 +401,7 @@ C.Popup {
       Ui.Button { text: "Cancel"; onClicked: panel.pendingAction = "" }
       Ui.Button { text: "Confirm"; onClicked: {
         panel.pendingAction = ""
-        panel.request("add", { sources: panel.incoming }, () => panel.reload(panel.message || "Files added"))
+        panel.request("add", { sources: panel.incoming, identity: panel.identity }, () => panel.reload(panel.message || "Files added"))
       } }
     }
     C.ScrollView {

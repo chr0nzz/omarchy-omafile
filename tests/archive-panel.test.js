@@ -23,7 +23,7 @@ function panel(names) {
     job: 0, reading: false, storing: false, generation: 0, percent: -1, message: '', logText: '',
     path: '/home/me/photos.zip', folder: '', layer: null, layers: [], collision: null, mode: 'view', sources: [],
     kind: '', filtered: [], page: 0, pages: 1, total: 0, chosen: {}, anchorIndex: -1, mutableArchive: false,
-    pendingAction: '', identity: null,
+    pendingAction: '', identity: null, choosingLayer: false, compressedTar: false, tarMode: '',
     password: { visible: false, text: '', clear() {} }, applyAll: { checked: false }, search: { text: '' },
     destination: { text: '/home/me/out' }, extractThreads: { value: 0 }, list: { positionViewAtBeginning() {} },
     browser: { statusText: '', refreshed: 0, activePane() { return { refresh: () => { c.browser.refreshed++; } }; } },
@@ -111,4 +111,23 @@ test('a new zip password is AES-256 unless unticked', () => {
   c.start('create', [{ path: '/home/me/secret.txt', name: 'secret.txt', isDir: false, isLink: false }]);
   assert.equal(c.aes.checked, true);
   assert.equal(c.hideNames.checked, false);
+});
+
+test('Move out sends the identity the listing returned and a stale archive is listed again', () => {
+  const { c, requests } = panel(['request', 'reload', 'transfer']);
+  c.reload();
+  const identity = { dev: '1', ino: '2', size: '3', mtimeNs: '4' };
+  requests[0].handlers.onDone({ kind: 'zip', rows: [], page: 0, pages: 1, total: 0, folder: '', identity });
+  assert.deepEqual(c.identity, identity);
+  c.chosen = { '/go.txt': true };
+  c.pendingAction = 'move';
+  c.transfer(true);
+  assert.equal(requests[1].payload.action, 'move');
+  assert.deepEqual(requests[1].payload.identity, identity);
+  requests[1].handlers.onError({ code: 'ESTALE', message: 'The archive changed since it was listed; nothing was changed' });
+  assert.equal(requests[2].payload.action, 'list');
+  assert.equal(c.pendingAction, '');
+  requests[2].handlers.onDone({ kind: 'zip', rows: [], page: 0, pages: 1, total: 0, folder: '', identity: { dev: '1', ino: '9', size: '3', mtimeNs: '4' } });
+  assert.equal(c.identity.ino, '9');
+  assert.equal(c.message, 'The archive changed since it was listed; nothing was changed');
 });

@@ -141,12 +141,14 @@ def replace_layer(exe, layer, updated, work, event, threads):
 def move_out(exe, req, event, conflict, deliver, warn, node, progress=None):
     if not node.writable:
         raise z.ArchiveError("This archive chain is read-only; use Copy out")
+    z.require_identity(req, node.version)
     with z.scratch_dir(node.root.parent, ".omafile-repack-") as scratch:
         work = Path(scratch)
         local = work / "current" / node.file.name
         stage_file(node.file, local, event)
         version = z.stamp(local)
-        result = z.process_at(exe, dict(req, path=str(local)), event, conflict, deliver, warn, node.root, progress=progress)
+        result = z.process_at(exe, dict(req, path=str(local), identity=z.identity(version)), event, conflict, deliver, warn,
+                              node.root, progress=progress)
         if result.get("errors") or result.get("sourceRetained") or z.stamp(local) == version:
             return result
         layer = node

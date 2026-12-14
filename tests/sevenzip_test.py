@@ -73,8 +73,13 @@ class ArchiveWorkflow(unittest.TestCase):
         def confirm(message):
             self.prompts.append(message)
             return self.confirm
+        if action in ("add", "move") and "identity" not in fields:
+            fields["identity"] = self.listed()
         return z.process(self.exe, dict(path=str(self.archive), action=action, **fields),
                          threading.Event(), lambda *_: self.choice, deliver, confirm)
+
+    def listed(self):
+        return z.process(self.exe, dict(path=str(self.archive), action="list"), threading.Event(), None, None)["identity"]
 
     def file(self, name, text):
         p = self.base / name
@@ -269,6 +274,8 @@ class ArchiveWorkflow(unittest.TestCase):
                                        action="merge" if msg["folders"] else "skip", applyAll=True))
 
         def request(action, **fields):
+            if action in ("add", "move"):
+                fields["identity"] = self.listed()
             events.clear()
             handler(dict(id=1, path=str(self.archive), action=action, **fields), threading.Event())
             self.assertEqual([e["t"] for e in events if e["t"] in ("done", "error")], ["done"], events)
@@ -297,8 +304,8 @@ class ArchiveWorkflow(unittest.TestCase):
                 shutil.move(str(path), dest)
             event.set()
             return {}
-        result = z.process(self.exe, dict(path=str(self.archive), action="move", members=["go.txt"], dest=str(self.dest)),
-                           event, None, deliver, lambda message: True)
+        result = z.process(self.exe, dict(path=str(self.archive), action="move", members=["go.txt"], dest=str(self.dest),
+                                          identity=self.listed()), event, None, deliver, lambda message: True)
         self.assertTrue(result["sourceRetained"])
         self.assertEqual(["Archive left unchanged: Cancelled"], result["warnings"])
         self.assertEqual("g", (self.dest / "go.txt").read_text())
@@ -317,7 +324,7 @@ class ArchiveWorkflow(unittest.TestCase):
         def edit_then_cancel(*args):
             original(*args)
             event.set()
-        request = dict(id=1, path=str(self.archive), action="add", sources=[self.file("second.txt", "2")])
+        request = dict(id=1, path=str(self.archive), action="add", sources=[self.file("second.txt", "2")], identity=self.listed())
         with patch.dict(api, {"sevenzip_program": lambda: self.exe, "emit": events.append}), patch.object(z, "edit", edit_then_cancel):
             handler(request, event)
         self.assertEqual(["done"], [e["t"] for e in events if e["t"] in ("done", "error")], events)
@@ -374,6 +381,41 @@ class ArchiveWorkflow(unittest.TestCase):
         self.assertEqual(0o640, self.archive.stat().st_mode & 0o7777)
         self.assertEqual({"keep.txt"}, {r["path"] for r in self.call("list")["rows"]})
 
+    def test_move_and_add_refuse_an_archive_that_changed_since_it_was_listed(self):
+        self.call("create", format="zip", sources=[self.file("keep.txt", "k"), self.file("go.txt", "g")])
+        stale = self.call("list")["identity"]
+        info = self.archive.stat()
+        self.assertEqual(dict(dev=str(info.st_dev), ino=str(info.st_ino), size=str(info.st_size),
+                              mtimeNs=str(info.st_mtime_ns)), stale)
+        other = self.base / "other.zip"
+        with zipfile.ZipFile(other, "w") as archive:
+            archive.writestr("keep.txt", "replaced")
+            archive.writestr("go.txt", "replaced")
+        os.replace(other, self.archive)
+        before = self.archive.read_bytes()
+        with self.assertRaisesRegex(z.ArchiveStale, "changed since it was listed"):
+            self.call("move", members=["go.txt"], dest=str(self.dest), identity=stale)
+        with self.assertRaisesRegex(z.ArchiveStale, "changed since it was listed"):
+            self.call("add", sources=[self.file("new.txt", "n")], identity=stale)
+        with self.assertRaisesRegex(z.ArchiveStale, "List the archive"):
+            self.call("move", members=["go.txt"], dest=str(self.dest), identity=None)
+        self.assertEqual(before, self.archive.read_bytes())
+        self.assertEqual([], os.listdir(self.dest))
+        self.call("move", members=["go.txt"], dest=str(self.dest))
+        self.assertEqual("replaced", (self.dest / "go.txt").read_text())
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Omafile helper requires Linux")
+    def test_the_helper_answers_estale_for_a_changed_archive(self):
+        handler = runpy.run_path(str(Path(z.__file__).with_name("omafile-helper")))["op_sevenzip"]
+        api = handler.__globals__
+        events = []
+        self.call("create", format="zip", sources=[self.file("keep.txt", "k")])
+        stale = dict(self.listed(), size="1")
+        with patch.dict(api, {"sevenzip_program": lambda: self.exe, "emit": events.append}):
+            handler(dict(id=1, path=str(self.archive), action="add", sources=[self.file("more.txt", "m")],
+                         identity=stale), threading.Event())
+        self.assertEqual(["ESTALE"], [e["code"] for e in events if e["t"] == "error"], events)
+
     def test_tar_dot_prefix(self):
         self.archive = self.base / "bundle.tar"
         with tarfile.open(self.archive, "w") as archive:
@@ -395,7 +437,7 @@ class ArchiveWorkflow(unittest.TestCase):
                     shutil.move(str(path), dest)
             return {"skipped":1}
         z.process(self.exe, dict(action="move", path=str(self.archive), folder="group", dest=str(self.dest),
-                               members=["group/keep.txt","group/send.txt"]), threading.Event(), None, skip_existing)
+                               members=["group/keep.txt","group/send.txt"], identity=self.listed()), threading.Event(), None, skip_existing)
         self.assertEqual({r["path"] for r in self.call("list")["rows"]}, {"group","outside.txt"})
         self.assertEqual([r["path"] for r in self.call("list", folder="group")["rows"]], ["group/keep.txt"])
 
