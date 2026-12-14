@@ -321,6 +321,48 @@ class CopiedModeTests(CopyFixture):
         self.assertEqual(self.modes(), [0o6777, 0o2777])
 
 
+class ExistingFolderTests(CopyFixture):
+    def test_merging_never_changes_the_existing_folders_mode_or_times(self):
+        os.makedirs(self.path("shared", "Shared"))
+        os.chmod(self.path("shared", "Shared"), 0o777)
+        with open(self.path("shared", "Shared", "new.txt"), "w") as f:
+            f.write("x")
+        os.utime(self.path("shared", "Shared"), (1_500_000_000, 1_500_000_000))
+        os.makedirs(self.path("dest", "Shared"))
+        os.chmod(self.path("dest", "Shared"), 0o700)
+        self.helper.op_copy_move({"id": 1, "sources": [self.path("shared", "Shared")], "dest": self.path("dest"),
+                                  "conflict": "overwrite"}, threading.Event(), False)
+        self.assertEqual(self.out[-1]["errors"], [])
+        st = os.stat(self.path("dest", "Shared"))
+        self.assertEqual(stat.S_IMODE(st.st_mode), 0o700, "a private folder stays private")
+        self.assertNotEqual(st.st_mtime, 1_500_000_000)
+        self.assertTrue(os.path.exists(self.path("dest", "Shared", "new.txt")))
+
+    def test_a_folder_that_appears_before_it_is_made_is_a_conflict(self):
+        os.makedirs(self.path("shared", "box"))
+        with open(self.path("shared", "box", "new.txt"), "w") as f:
+            f.write("new")
+        os.makedirs(self.path("dest", "box"))
+        with open(self.path("dest", "box", "old.txt"), "w") as f:
+            f.write("old")
+        real = self.helper.lstat_at
+        hidden = []
+        dest_ino = os.stat(self.path("dest")).st_ino
+
+        def late(dir_fd, name):
+            if name == b"box" and not hidden and os.fstat(dir_fd).st_ino == dest_ino:
+                hidden.append(True)
+                return None
+            return real(dir_fd, name)
+
+        self.helper.lstat_at = late
+        done = self.run_op([self.path("shared", "box")], self.path("dest"))
+        self.assertEqual(done["errors"], [])
+        self.assertEqual(sorted(os.listdir(self.path("dest", "box"))), ["old.txt"], "never merged without asking")
+        self.assertEqual(sorted(os.listdir(self.path("dest", "box (1)"))), ["new.txt"])
+        self.assertEqual(done["created"], [{"source": self.path("shared", "box"), "path": self.path("dest", "box (1)")}])
+
+
 class CrossDriveMoveTests(CopyFixture):
     def cross_drive(self):
         real = self.helper.rename_noreplace

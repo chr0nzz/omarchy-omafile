@@ -1434,6 +1434,19 @@ class FolderConflictTests(HelperTestCase):
         self.assertFalse(os.path.exists(self.path("s/a")))
         self.assertEqual(end["errors"], [])
 
+    def test_merge_keeps_the_existing_folders_mode_and_times(self):
+        for op in ("copy", "move"):
+            for side in ("s", "d"):
+                shutil.rmtree(self.path(side), ignore_errors=True)
+            self.two_folders()
+            os.chmod(self.path("s/a"), 0o777)
+            os.utime(self.path("s/a"), (1_500_000_000, 1_500_000_000))
+            os.chmod(self.path("d/a"), 0o700)
+            self.run_job(op, ["s/a"], "d", ["merge", "skip"])
+            st = os.stat(self.path("d/a"))
+            self.assertEqual(stat.S_IMODE(st.st_mode), 0o700, op)
+            self.assertNotEqual(st.st_mtime, 1_500_000_000, op)
+
     def test_merge_on_a_move_leaves_what_you_skip_behind(self):
         self.two_folders()
         self.run_job("move", ["s/a"], "d", ["merge", "skip"])

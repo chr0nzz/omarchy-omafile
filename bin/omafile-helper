@@ -978,7 +978,7 @@ class CopyJob:
         self.start_time = time.monotonic()
         self.last_progress = 0.0
         self.state = {}
-        self.top = {"armed": False, "name": None, "merged": False}
+        self.top = {"name": None, "merged": False}
 
     def check_cancel(self):
         if self.cancel_event.is_set():
@@ -1032,11 +1032,9 @@ class CopyJob:
         note_left(self.kept, src_path, OTHER_DRIVE)
         return True
 
-    def place_target(self, src_lst, src_fd, dst_fd, dst_name, src_path, dst_path, same_action, merge_dirs):
-        armed = self.top["armed"]
-        self.top["armed"] = False
+    def place_target(self, src_lst, src_fd, dst_fd, dst_name, src_path, dst_path, same_action, merge_dirs, top):
         result = self.place_target_inner(src_lst, src_fd, dst_fd, dst_name, src_path, dst_path, same_action, merge_dirs)
-        if armed:
+        if top:
             self.top["name"] = result[0]
             self.top["merged"] = result[2]
         return result
@@ -1098,7 +1096,8 @@ class CopyJob:
         note_left(self.kept, src_path, CHANGED_DURING_MOVE)
         return False
 
-    def copy_at(self, src_fd, src_name, dst_fd, dst_name, src_path, dst_path, same_action="rename", moving=False):
+    def copy_at(self, src_fd, src_name, dst_fd, dst_name, src_path, dst_path, same_action="rename", moving=False,
+                top=False):
         self.check_cancel()
         try:
             lst = os.lstat(src_name, dir_fd=src_fd)
@@ -1107,7 +1106,8 @@ class CopyJob:
             return False
         if moving and self.on_other_drive(src_fd, lst, src_path):
             return False
-        target, replace, _ = self.place_target(lst, src_fd, dst_fd, dst_name, src_path, dst_path, same_action, True)
+        target, replace, merged = self.place_target(lst, src_fd, dst_fd, dst_name, src_path, dst_path, same_action,
+                                                    True, top)
         if target is None:
             return False
         src_str = to_str(src_path)
@@ -1137,11 +1137,24 @@ class CopyJob:
             except OSError as e:
                 self.fail(src_path, e)
                 return False
+            made = False
             try:
-                try:
-                    os.mkdir(target, 0o700, dir_fd=dst_fd)
-                except FileExistsError:
-                    pass
+                for _ in range(MAX_LINK_HOPS):
+                    if merged:
+                        break
+                    try:
+                        os.mkdir(target, 0o700, dir_fd=dst_fd)
+                        made = True
+                        break
+                    except FileExistsError:
+                        target, replace, merged = self.place_target(lst, src_fd, dst_fd, target, src_path,
+                                                                    os.path.join(os.path.dirname(dst_path), target),
+                                                                    same_action, True, top)
+                        if target is None:
+                            os.close(child_src)
+                            return False
+                else:
+                    raise OSError(errno.ELOOP, "this folder keeps changing")
                 child_dst = os.open(target, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dst_fd)
             except OSError as e:
                 os.close(child_src)
@@ -1163,7 +1176,8 @@ class CopyJob:
                         whole = self.move_at(child_src, name, child_dst, name, child_src_path, child_dst_path) and whole
                     else:
                         self.copy_at(child_src, name, child_dst, name, child_src_path, child_dst_path)
-                copy_meta_fd(child_dst, lst)
+                if made:
+                    copy_meta_fd(child_dst, lst)
             finally:
                 os.close(child_src)
                 os.close(child_dst)
@@ -1226,7 +1240,7 @@ class CopyJob:
         self.fail(src_path, OSError(errno.EINVAL, "special files are not copied"))
         return False
 
-    def move_at(self, src_fd, src_name, dst_fd, dst_name, src_path, dst_path):
+    def move_at(self, src_fd, src_name, dst_fd, dst_name, src_path, dst_path, top=False):
         self.check_cancel()
         try:
             lst = os.lstat(src_name, dir_fd=src_fd)
@@ -1235,11 +1249,12 @@ class CopyJob:
             return False
         if self.on_other_drive(src_fd, lst, src_path):
             return False
-        target, replace, merged = self.place_target(lst, src_fd, dst_fd, dst_name, src_path, dst_path, "skip", False)
+        target, replace, merged = self.place_target(lst, src_fd, dst_fd, dst_name, src_path, dst_path, "skip", False,
+                                                    top)
         if target is None:
             return False
         if merged:
-            return self.copy_at(src_fd, src_name, dst_fd, target, src_path, dst_path, "skip", moving=True)
+            return self.copy_at(src_fd, src_name, dst_fd, target, src_path, dst_path, "skip", moving=True, top=top)
         self.emit_progress(to_str(src_path))
         try:
             if replace:
@@ -1251,7 +1266,7 @@ class CopyJob:
                 self.fail(src_path, e)
                 return False
             return self.copy_at(src_fd, src_name, dst_fd, target, src_path,
-                                os.path.join(os.path.dirname(dst_path), target), "skip", moving=True)
+                                os.path.join(os.path.dirname(dst_path), target), "skip", moving=True, top=top)
         self.bytes_done += 0 if stat.S_ISDIR(lst.st_mode) else lst.st_size
         self.files_done += 1
         self.copied += 1
@@ -1303,7 +1318,6 @@ def op_copy_move(req, cancel_event, is_move, complete=None):
                 job.fail(src_bytes, e)
                 continue
             before = job.tally()
-            job.top["armed"] = True
             job.top["name"] = None
             job.top["merged"] = False
             try:
@@ -1312,11 +1326,10 @@ def op_copy_move(req, cancel_event, is_move, complete=None):
                         and inside_or_same(real_dir(dest_fd), os.path.join(real_dir(parent_fd), name))):
                     job.fail(src_bytes, OSError(errno.EINVAL, "a folder cannot go inside itself"))
                 elif is_move:
-                    job.move_at(parent_fd, name, dest_fd, name, src_bytes, dst_bytes)
+                    job.move_at(parent_fd, name, dest_fd, name, src_bytes, dst_bytes, top=True)
                 else:
-                    job.copy_at(parent_fd, name, dest_fd, name, src_bytes, dst_bytes)
+                    job.copy_at(parent_fd, name, dest_fd, name, src_bytes, dst_bytes, top=True)
             finally:
-                job.top["armed"] = False
                 os.close(parent_fd)
             if job.tally() == before and job.top["name"] is not None and not job.top["merged"]:
                 created.append({"source": s, "path": to_str(os.path.join(dest_bytes, job.top["name"]))})
