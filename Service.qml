@@ -205,6 +205,7 @@ Item {
 
   function handleHelperExit() {
     helperReady = false
+    var stranded = _pending
     if (_bookmarkReadPending || _bookmarkWritePending)
       bookmarksError = "Bookmarks could not be synced: file helper stopped. Local bookmarks are saved."
     _bookmarkGeneration++
@@ -241,6 +242,14 @@ Item {
       helperGaveUp = true
       _queue = []
       helperError = "File helper stopped unexpectedly"
+    }
+    for (var id in stranded) {
+      var handlers = stranded[id]
+      if (!handlers || !handlers.onError) continue
+      try {
+        handlers.onError({ id: Number(id), t: "error", code: "EHELPER", message: "The file helper stopped" })
+      } catch (e) {
+      }
     }
   }
 
@@ -321,11 +330,12 @@ Item {
     if (path) sendOneWay({ op: "unwatch", path: path })
   }
 
-  function statPaths(paths, onResult, pin) {
+  function statPaths(paths, onResult, pin, onError) {
     var req = { op: "stat", paths: paths }
     if (pin === true) req.pin = true
     return request(req, {
-      onData: function (m) { if (m.t === "stat" && onResult) onResult(m.items) }
+      onData: function (m) { if (m.t === "stat" && onResult) onResult(m.items) },
+      onError: function (m) { if (onError) onError(m) }
     })
   }
 
