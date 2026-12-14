@@ -1255,6 +1255,7 @@ ShellRoot {
                             ["dir", "d", 0, 1, 0, null, "/a/dir"]]
         pane().navigate("recent:")
         tryCompare(pane(), "total", 3)
+        waitForRendering(browser)
         var bar = findChild(browser, "trashBarA")
         var remove = findChild(bar, "removeRecentButton"), clear = findChild(bar, "clearRecentButton")
         verify(remove.visible && !remove.enabled && clear.visible)
