@@ -13,6 +13,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 import sevenzip as z
 
 
+class Selection(unittest.TestCase):
+    def test_members_below_any_chosen_entry_are_selected_in_archive_order(self):
+        rows = {"a": dict(folder=False), "a/b": dict(folder=False), "c": dict(folder=True), "c/d": dict(folder=False),
+                "c d": dict(folder=False), "e": dict(folder=False)}
+        self.assertEqual(["a", "a/b", "c", "c/d"], z.selected(rows, ["c", "a"], "", threading.Event()))
+        self.assertEqual(["e", "a"], z.selected(rows, ["e", "a", "e"], "", threading.Event()))
+
+
 class WarningCaps(unittest.TestCase):
     def test_a_reply_keeps_a_bounded_number_of_short_warnings(self):
         def flood(exe, req, event, conflict, deliver, warn, progress=None):
