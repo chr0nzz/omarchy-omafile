@@ -708,7 +708,7 @@ the archive without its suffix. Clashing names get ` (1)`, ` (2)` and so on. Rep
 with `path`, the extracted item or folder. bsdtar keeps entries inside the folder: absolute
 paths and `..` are refused. Errors: `EINVAL` when `path` is not a file, `EUNSUPPORTED`
 without bsdtar, `ECANCELED`, and `EFAIL` with the tool's message. The temporary folder is
-removed on failure.
+removed on failure, or by a later helper if this one was killed (see Concurrency).
 
 ### compress
 
@@ -816,12 +816,21 @@ When standard input closes, or the helper gets `SIGTERM`, it stops reading reque
 stops any `pkexec` prompt as described under `chown`, cancels every running job, and
 waits for every job to finish or cancel before it exits.
 
+The shell stops the helper with `SIGKILL` when the plugin reloads, is turned off or is
+updated, so nothing above runs then.
+
+| On `SIGKILL` | What happens |
+|---|---|
+| Tools the helper started | Every one except `pkexec` gets a parent-death `SIGKILL`, so it stops with the helper. `pkexec` sets its own parent-death signal, as described under `chown` |
+| Replies | Lost. The shell fails every unanswered request with `EHELPER` |
+| Temporary files and folders | `.omafile-part-`, `.omafile-extract-`, `.omafile-compress-` and `.omafile-transcode-` names carry the helper's process id. The next helper removes those of a stopped helper, owned by you, the first time it writes into that folder. 7-Zip scratch folders are cleaned as described under the 7-Zip tools |
+
 ## Safety
 
 The helper runs with the invoking user's permissions. Its one escalation is the owner or
 group change described under `chown`, made with `pkexec chown` on a held item. It contains
 no `sudo`, no shell invocation, no network access and no third-party imports. Every
-subprocess it does spawn is a fixed argv list of a trusted system tool, such as util-linux, udisksctl or bsdtar.
+subprocess it does spawn is a fixed argv list of a trusted system tool, such as util-linux, udisksctl or bsdtar, except the Linkoder runtime, which can come from your `PATH` as SECURITY.md describes.
 
 ### clipimage
 

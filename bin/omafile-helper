@@ -589,9 +589,63 @@ def unique_name_at(dir_fd, name_bytes):
         n += 1
 
 
+def work_prefix(kind):
+    return b".omafile-%s-%d." % (kind, os.getpid())
+
+
+WORK_NAME = re.compile(rb"^\.omafile-(?:part|extract|compress|transcode)-(\d+)\.")
+_SWEPT = set()
+_SWEPT_LOCK = threading.Lock()
+
+
+def helper_gone(pid):
+    if pid == os.getpid():
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
+def sweep_abandoned(dir_fd):
+    try:
+        here = os.fstat(dir_fd)
+    except OSError:
+        return
+    with _SWEPT_LOCK:
+        if (here.st_dev, here.st_ino) in _SWEPT:
+            return
+        _SWEPT.add((here.st_dev, here.st_ino))
+    try:
+        listing = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=dir_fd)
+    except OSError:
+        return
+    try:
+        names = os.listdir(listing)
+    except OSError:
+        return
+    finally:
+        os.close(listing)
+    for raw in names:
+        name = os.fsencode(raw)
+        found = WORK_NAME.match(name)
+        if not found or not helper_gone(int(found.group(1))):
+            continue
+        try:
+            lst = os.lstat(name, dir_fd=dir_fd)
+            if lst.st_uid == os.geteuid():
+                remove_tree_at(dir_fd, name, lst, lst.st_dev, name, [])
+        except (OSError, Cancelled):
+            continue
+
+
 def temp_name_at(dst_fd):
+    sweep_abandoned(dst_fd)
     while True:
-        candidate = to_bytes(".omafile-part-%s" % os.urandom(6).hex())
+        candidate = work_prefix(b"part") + os.urandom(6).hex().encode()
         if lstat_at(dst_fd, candidate) is None:
             return candidate
 
@@ -868,6 +922,26 @@ def open_parent_safely(path_bytes, check=None):
     if not valid_leaf(name):
         raise OSError(errno.EINVAL, "not a valid file name", to_str(path_bytes))
     return open_dir_safely(os.path.dirname(path_bytes) or b"/", check=check), name
+
+
+PR_SET_PDEATHSIG = 1
+try:
+    _PRCTL = ctypes.CDLL(None, use_errno=True).prctl
+    _PRCTL.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
+    _PRCTL.restype = ctypes.c_int
+except (OSError, AttributeError, TypeError):
+    _PRCTL = None
+
+
+def orphan_guard():
+    if _PRCTL is None:
+        return None
+    parent = os.getpid()
+
+    def arm():
+        if _PRCTL(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0) != 0 or os.getppid() != parent:
+            os._exit(127)
+    return arm
 
 
 RENAME_NOREPLACE = 1
@@ -2701,7 +2775,8 @@ def prune_audio_previews(folder, keep):
 
 def run_media(argv, pass_fds, cancel_event, timeout, limit=65536):
     proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            env=trusted_env(), close_fds=True, pass_fds=tuple(pass_fds), start_new_session=True)
+                            env=trusted_env(), close_fds=True, pass_fds=tuple(pass_fds), start_new_session=True,
+                            preexec_fn=orphan_guard())
     try:
         os.setpriority(os.PRIO_PROCESS, proc.pid, 10)
     except OSError:
@@ -3256,7 +3331,8 @@ def run_thumbnailer(args, cancel_event, timeout=THUMB_TIMEOUT):
     try:
         program = thumbnail_program(args[0])
         proc = subprocess.Popen([program] + args[1:], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL, env=trusted_env(), start_new_session=True)
+                                stderr=subprocess.DEVNULL, env=trusted_env(), start_new_session=True,
+                                preexec_fn=orphan_guard())
     except OSError:
         return "failed"
     try:
@@ -3693,7 +3769,8 @@ def run_trusted(name, args, stdin_text=None, timeout=30, limit=MAX_CAPTURE_BYTES
             env=env,
             shell=False,
             close_fds=True,
-            start_new_session=True)
+            start_new_session=True,
+            preexec_fn=None if elevated else orphan_guard())
 
     stopped = [False]
     if elevated:
@@ -5098,9 +5175,10 @@ def extract_argv(work_fd):
     return [trusted_program("bsdtar"), "-xvf", "-", "-C", "/proc/self/fd/%d" % work_fd]
 
 
-def make_work_dir(dir_fd, prefix):
+def make_work_dir(dir_fd, kind):
+    sweep_abandoned(dir_fd)
     while True:
-        name = prefix + os.urandom(6).hex().encode()
+        name = work_prefix(kind) + os.urandom(6).hex().encode()
         try:
             os.mkdir(name, 0o700, dir_fd=dir_fd)
             return name
@@ -5151,7 +5229,8 @@ def run_bsdtar(argv, req_id, cancel_event, total, measure, on_entry=None, stdin_
     proc = subprocess.Popen(argv, stdin=stdin,
                             stdout=subprocess.DEVNULL if stdout_fd is None else stdout_fd,
                             stderr=subprocess.PIPE, env=trusted_env(),
-                            close_fds=True, pass_fds=tuple(pass_fds), start_new_session=True)
+                            close_fds=True, pass_fds=tuple(pass_fds), start_new_session=True,
+                            preexec_fn=orphan_guard())
     if stdin_data is not None:
         def feed():
             try:
@@ -5265,7 +5344,7 @@ def op_extract(req, cancel_event):
             send_error(req_id, "EINVAL", "an archive file is required", path)
             return
         os.set_blocking(arch_fd, True)
-        work_name = make_work_dir(pfd, b".omafile-extract-")
+        work_name = make_work_dir(pfd, b"extract")
         work_fd = os.open(work_name, PATH_OPEN_FLAGS | os.O_NOFOLLOW, dir_fd=pfd)
         try:
             argv = extract_argv(work_fd)
@@ -5381,8 +5460,9 @@ def op_compress(req, cancel_event):
             send_error(req_id, "EUNSUPPORTED", "bsdtar is not installed", parent)
             return
         sizes = compress_sizes(pfd, names)
+        sweep_abandoned(pfd)
         while True:
-            work = b".omafile-compress-" + os.urandom(6).hex().encode() + to_bytes(suffix)
+            work = work_prefix(b"compress") + os.urandom(6).hex().encode() + to_bytes(suffix)
             try:
                 out_fd = os.open(work, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644, dir_fd=pfd)
                 break
@@ -5527,8 +5607,9 @@ def transcode_one(path, fmt, resolution, programs, cancel_event):
             raise FileNotFoundError(errno.ENOENT, "cjxl from libjxl is not installed")
         if resolution != "lossless" and programs.get("magick" if kind == "picture" else "ffmpeg") is None:
             raise FileNotFoundError(errno.ENOENT, "%s is not installed" % ("ImageMagick" if kind == "picture" else "ffmpeg"))
+        sweep_abandoned(pfd)
         while True:
-            work = b".omafile-transcode-" + os.urandom(6).hex().encode() + b"." + fmt.encode()
+            work = work_prefix(b"transcode") + os.urandom(6).hex().encode() + b"." + fmt.encode()
             try:
                 out_fd = os.open(work, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644, dir_fd=pfd)
                 break
