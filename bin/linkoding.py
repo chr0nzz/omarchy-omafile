@@ -17,6 +17,9 @@ CAP = 1_000_000
 SOURCE_CAP = 4_000_000
 LIMIT = 15
 CPU_LIMIT = 60
+MEMORY_LIMIT = 512 << 20
+MEMORY_SIGNS = ("out of memory", "MemoryExhaustion", "Check failed: (result.ptr) != nullptr", "Allocation failed",
+                "Array buffer allocation failed", "Cannot allocate memory")
 OVERSIZE = "!oversize"
 PR_SET_PDEATHSIG = 1
 LIBC = ctypes.CDLL(None, use_errno=True)
@@ -124,8 +127,10 @@ def confine(parent):
     prctl = LIBC.prctl
     option, kill, zero = ctypes.c_int(PR_SET_PDEATHSIG), ctypes.c_ulong(signal.SIGKILL), ctypes.c_ulong(0)
     limit = (CPU_LIMIT, CPU_LIMIT)
+    memory = (MEMORY_LIMIT, MEMORY_LIMIT)
     def setup():
         resource.setrlimit(resource.RLIMIT_CPU, limit)
+        resource.setrlimit(resource.RLIMIT_DATA, memory)
         if prctl(option, kill, zero, zero, zero) != 0 or os.getppid() != parent:
             os._exit(127)
     return setup
@@ -170,7 +175,10 @@ def encode(req, env, runtime, fd, event):
                 if proc.poll() is None:
                     stop(proc)
             if proc.returncode:
-                raise RuntimeError(err.decode("utf-8", "replace").strip()[:1000] or "Encoder failed")
+                text = err.decode("utf-8", "replace")
+                if any(sign in text for sign in MEMORY_SIGNS):
+                    raise RuntimeError("This file needs more than the 512 MB of memory Linkoder may use")
+                raise RuntimeError(text.strip()[:1000] or "Encoder failed")
             return output.decode("utf-8").rstrip("\n")
     deadline = time.monotonic() + LIMIT
     while not SLOTS.acquire(timeout=0.25):

@@ -165,6 +165,8 @@ class Linkoding(unittest.TestCase):
                 self.assertEqual(os.getsid(worker), worker)
                 cpu = next(line for line in limits.read_text().splitlines() if line.startswith("Max cpu time"))
                 self.assertEqual(cpu.split()[3:5], [str(link.CPU_LIMIT)] * 2)
+                data = next(line for line in limits.read_text().splitlines() if line.startswith("Max data size"))
+                self.assertEqual(data.split()[3:5], [str(512 << 20)] * 2, "the worker has a hard memory budget")
                 helper.kill()
                 helper.wait(5)
                 deadline = time.monotonic() + 5
@@ -176,6 +178,15 @@ class Linkoding(unittest.TestCase):
                 helper.wait(5)
                 if pid.exists() and alive(int(pid.read_text())):
                     os.kill(int(pid.read_text()), signal.SIGKILL)
+
+    def test_a_worker_that_runs_out_of_its_memory_budget_says_so(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = self.fake_runtime(directory, 'echo "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory" >&2\nexit 134\n')
+            source = Path(directory) / "notes.md"
+            source.write_text("# Notes")
+            with source.open("rb") as opened:
+                with self.assertRaisesRegex(RuntimeError, "^This file needs more than the 512 MB of memory Linkoder may use$"):
+                    link.encode(self.request(directory), {"PATH": os.defpath}, runtime, opened.fileno(), threading.Event())
 
     def test_files_over_the_cap_never_reach_the_worker(self):
         with tempfile.TemporaryDirectory() as directory:

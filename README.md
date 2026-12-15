@@ -173,7 +173,7 @@ Encoding needs Bun or Node.js; the encoder targets Node.js 18. Omafile runs the 
 | 1 | `bun`, then `node`, in `/usr/bin`, `/bin` or `/usr/local/bin`: root owned, not a link, not writable by group or others |
 | 2 | The first `bun` or `node` on your `PATH`, run as that path so version manager shims such as mise work. Every folder on the way and every link target must belong to you or root and not be writable by group or others |
 
-The encoder runs in its own session with your permissions. It stops when Omafile's helper stops or the job is cancelled, after 15 seconds, or after 60 seconds of CPU time.
+The encoder runs in its own session with your permissions. It stops when Omafile's helper stops or the job is cancelled, after 15 seconds, or after 60 seconds of CPU time. It may use at most 512 MB of memory, so an archive that expands past that, whatever sizes it lists, fails with a message instead of filling your memory.
 
 **What ships**
 
