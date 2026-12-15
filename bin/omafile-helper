@@ -2430,10 +2430,7 @@ def op_chown(req):
             run = TreeRun(path)
 
             def visit(folder_fd, name, fd, st):
-                if stat.S_ISLNK(st.st_mode):
-                    os.chown(name, uid, gid, dir_fd=folder_fd, follow_symlinks=False)
-                else:
-                    os.chown("/proc/self/fd/%d" % fd, uid, gid)
+                os.chown("/proc/self/fd/%d" % fd, uid, gid)
                 run.changed += 1
 
             os.chown("/proc/self/fd/%d" % item_fd, uid, gid)
