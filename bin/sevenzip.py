@@ -593,6 +593,80 @@ def thread_switch(value):
     return "-mmt=" + str(int(value))
 
 
+INSIDE_RESERVE = 64 << 20
+TRAILING_DATA = ("ERROR: There are some data after the end of the payload data", "ERROR: There are data after the end of archive")
+
+
+def staging_budget(folder):
+    info = os.statvfs(folder)
+    free = info.f_bavail * info.f_frsize
+    total = info.f_blocks * info.f_frsize
+    return max(0, free - max(INSIDE_RESERVE, total // 10))
+
+
+def unpack_one(exe, source, rows, name, target, event, threads, password, budget):
+    row = rows[name]
+    declared = row.get("size")
+    too_large = ArchiveError("Too large to open inside: %s unpacks to more than the %s free for it"
+                             % (shown(name), format_bytes(budget)))
+    if declared is not None and declared > budget:
+        raise too_large
+    cap = budget if declared is None else declared
+    target.parent.mkdir(parents=True, exist_ok=True)
+    selectors = target.parent / (".omafile-member-%s" % os.urandom(6).hex())
+    with selectors.open("x", encoding="utf-8", newline="\n") as f:
+        f.write(list_line(row.get("stored", name)))
+    over = [False]
+    written = [0]
+    out_fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+
+    def consume(pipe):
+        with os.fdopen(out_fd, "wb") as out:
+            while chunk := pipe.read1(1 << 20):
+                written[0] += len(chunk)
+                if written[0] > cap:
+                    over[0] = True
+                    raise too_large
+                out.write(chunk)
+
+    notes = {"seen": False, "bad": False}
+
+    def diagnostic(line):
+        if not line:
+            return
+        category = line.partition(" : ")[0]
+        if category in TRAILING_DATA or category.upper().startswith("WARNING"):
+            notes["seen"] = True
+        else:
+            notes["bad"] = True
+
+    def recover(code, message):
+        return code in (1, 2) and not notes["bad"] and not over[0] and (code == 1 or notes["seen"])
+
+    args = ["e", "-so", "-y", "-bb0", "-bsp0", "-spd", "-ssc", "-sccUTF-8", "-scsUTF-8", threads,
+            str(source), "@" + selectors.name]
+    try:
+        run(exe, args, event, cwd=target.parent, consume=consume, password=password,
+            recover=recover, diagnostic=diagnostic)
+    except BaseException:
+        target.unlink(missing_ok=True)
+        if over[0]:
+            raise too_large from None
+        raise
+    finally:
+        selectors.unlink(missing_ok=True)
+    if (declared is not None or row.get("crc")) and not intact(target, written[0], row, event):
+        target.unlink(missing_ok=True)
+        raise ArchiveError("%s did not unpack cleanly" % shown(name))
+
+
+def format_bytes(count):
+    for unit in ("bytes", "KB", "MB", "GB"):
+        if count < 1024 or unit == "GB":
+            return "%d %s" % (count, unit) if unit == "bytes" else "%.1f %s" % (count, unit)
+        count /= 1024
+
+
 def unpack(exe, source, rows, names, root, event, threads, password, warn=None):
     root.mkdir()
     if not names:

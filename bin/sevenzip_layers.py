@@ -90,11 +90,13 @@ def open_inside(exe, req, event, warn, root, parent):
     member = z.member(req["member"])
     if member not in rows or rows[member]["folder"] or rows[member].get("special"):
         raise z.ArchiveError("Select a regular archive member to open inside")
-    storage = z.claim_scratch(private_folder(), ".omafile-inside-")
+    folder = private_folder()
+    storage = z.claim_scratch(folder, ".omafile-inside-")
     try:
         files = Path(storage.name) / "files"
-        z.unpack(exe, source, rows, [member], files, event, z.thread_switch(req.get("threads")), password, warn)
         payload = files / member
+        z.unpack_one(exe, source, rows, member, payload, event, z.thread_switch(req.get("threads")), password,
+                     z.staging_budget(folder))
         if not payload.is_file() or not z.process_at(exe, dict(action="identify", path=str(payload)), event, None, None, warn, root)["readable"]:
             raise z.ArchiveError("This member is not a readable archive")
         if z.stamp(source) != before or z.stamp(root) != version:

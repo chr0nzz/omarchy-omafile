@@ -233,6 +233,24 @@ class ArchiveLayers(unittest.TestCase):
         self.assertFalse(any(self.base.glob(".omafile-*")))
         self.assertFalse((self.runtime / "omafile-archives").exists())
 
+    def test_open_inside_refuses_a_member_larger_than_the_runtime_folder_can_take(self):
+        self.bundle()
+        with patch.object(z, "staging_budget", return_value=1000):
+            with self.assertRaisesRegex(z.ArchiveError, "Too large to open inside"):
+                self.request("openInside", member="bundle.tar")
+        private = self.runtime / "omafile-archives"
+        self.assertEqual([], list(private.iterdir()))
+
+    def test_unpacking_a_member_stops_at_the_budget_and_leaves_nothing(self):
+        self.archive = self.base / "flood.tar.gz"
+        self.archive.write_bytes(gzip.compress(b"\0" * (4 << 20)))
+        _, rows, *_ = z.read_index(self.exe, self.archive, threading.Event(), "", True, None, None)
+        rows["flood.tar"]["size"] = None
+        target = self.base / "stage" / "flood.tar"
+        with self.assertRaisesRegex(z.ArchiveError, "Too large to open inside"):
+            z.unpack_one(self.exe, self.archive, rows, "flood.tar", target, threading.Event(), "-mmt=on", "", 1 << 20)
+        self.assertEqual([], os.listdir(self.base / "stage"))
+
     def test_zip_of_7z_browser_copy_and_move(self):
         item = self.base / "song"
         other = self.base / "art"
