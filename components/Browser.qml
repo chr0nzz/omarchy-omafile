@@ -2158,9 +2158,12 @@ Item {
   property var propsIdentity: null
   property string propsOpenerMime: ""
   property string propsOpenerHandler: ""
+  property int propsOpenerGeneration: 0
   function refreshOpener(path) {
+    var generation = ++propsOpenerGeneration
     service.openerFor(path, function (m) {
-      if (root.dialogMode !== "properties") return
+      if (generation !== root.propsOpenerGeneration || root.dialogMode !== "properties" || !root.dialogPayload
+          || root.dialogPayload.path !== path) return
       root.propsOpenerMime = String(m.mime || "")
       root.propsOpenerHandler = String(m.handler || "")
     })

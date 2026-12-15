@@ -3473,6 +3473,32 @@ ShellRoot {
         browser.closeDialog()
       }
 
+      function test_9zq_anOpenerThatArrivesLateForAnotherItemIsDropped() {
+        waitRows()
+        mock.openerMimes = { "/tmp/alpha.yml": "text/yaml", "/tmp/beta.png": "image/png" }
+        mock.heldOpeners = []
+        mock.holdOpeners = true
+        var alphaIndex = -1
+        var betaIndex = -1
+        for (var i = 0; i < pane().rows.length; i++) {
+          if (pane().rows[i][0] === "alpha.yml") alphaIndex = i
+          if (pane().rows[i][0] === "beta.png") betaIndex = i
+        }
+        pane().setCursor(alphaIndex, false, false)
+        browser.showProperties(pane().cursorEntry())
+        pane().setCursor(betaIndex, false, false)
+        browser.showProperties(pane().cursorEntry())
+        compare(mock.heldOpeners.length, 2)
+        mock.holdOpeners = false
+        mock.heldOpeners[1]()
+        compare(browser.propsOpenerMime, "image/png")
+        mock.heldOpeners[0]()
+        compare(browser.propsOpenerMime, "image/png", "the type of the item shown before is not used")
+        mock.heldOpeners = []
+        mock.openerMimes = ({})
+        browser.closeDialog()
+      }
+
       function test_9zi_anItemThatCouldNotBeHeldCannotBeChanged() {
         waitRows()
         mock.statItems = { "/tmp/alpha.yml": { kind: "f", size: 30, mtime: 300, atime: 300, ctime: 300,
