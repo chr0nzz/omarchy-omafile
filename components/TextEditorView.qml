@@ -1,6 +1,7 @@
 import QtQuick 6.11
 import QtQuick.Controls
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "../Model.js" as Model
 import "../EditorEditing.js" as Editing
@@ -50,7 +51,7 @@ Rectangle {
 
   anchors.fill: parent
   visible: open
-  color: Util.alpha(Color.background, 0.7)
+  color: Util.alpha(Commons.Color.background, 0.7)
 
   function openFile(filePath, displayName) {
     open = true
@@ -298,9 +299,9 @@ Rectangle {
     anchors.centerIn: parent
     width: Math.max(Style.space(320), parent.width - Style.space(60))
     height: Math.max(Style.space(220), parent.height - Style.space(60))
-    color: Color.popups.background
+    color: Commons.Color.popups.background
     border.width: Math.max(1, Style.space(1))
-    border.color: Color.popups.border
+    border.color: Commons.Color.popups.border
     radius: Style.cornerRadius
 
     MouseArea { anchors.fill: parent; onClicked: view.focusEditor() }
@@ -325,7 +326,7 @@ Rectangle {
           objectName: "textEditorTitle"
           width: parent.width
           text: (view.dirty ? "● " : "") + view.name
-          color: Color.popups.text
+          color: Commons.Color.popups.text
           font.family: Style.font.family
           font.pixelSize: Style.font.body
           elide: Text.ElideMiddle
@@ -335,7 +336,7 @@ Rectangle {
           textFormat: Text.PlainText
           width: parent.width
           text: Model.collapseTilde(Model.dirname(view.path), view.home)
-          color: Util.alpha(Color.popups.text, 0.5)
+          color: Util.alpha(Commons.Color.popups.text, 0.5)
           font.family: Style.font.family
           font.pixelSize: Style.font.caption
           elide: Text.ElideMiddle
@@ -467,9 +468,9 @@ Rectangle {
       anchors.top: findBar.bottom
       anchors.bottom: statusBar.top
       anchors.margins: Style.space(12)
-      color: Util.alpha(Color.foreground, 0.03)
+      color: Util.alpha(Commons.Color.foreground, 0.03)
       border.width: Math.max(1, Style.space(1))
-      border.color: Util.alpha(Color.foreground, textArea.activeFocus ? 0.25 : 0.1)
+      border.color: Util.alpha(Commons.Color.foreground, textArea.activeFocus ? 0.25 : 0.1)
       radius: Style.cornerRadius
       clip: true
 
@@ -509,9 +510,9 @@ Rectangle {
           persistentSelection: true
           textFormat: TextEdit.PlainText
           wrapMode: view.wrap ? TextEdit.Wrap : TextEdit.NoWrap
-          color: Color.popups.text
-          selectionColor: Util.alpha(Color.accent, 0.35)
-          selectedTextColor: Color.popups.text
+          color: Commons.Color.popups.text
+          selectionColor: Util.alpha(Commons.Color.accent, 0.35)
+          selectedTextColor: Commons.Color.popups.text
           font.family: Style.font.family
           font.pixelSize: Style.font.bodySmall
           tabStopDistance: Math.max(1, metrics.averageCharacterWidth * 4)
@@ -533,7 +534,7 @@ Rectangle {
             y: textArea.cursorRectangle.y
             width: Math.max(1, Style.space(2))
             height: textArea.cursorRectangle.height
-            color: Color.accent
+            color: Commons.Color.accent
 
             Timer {
               interval: 530
@@ -559,7 +560,7 @@ Rectangle {
         visible: !view.ready
         horizontalAlignment: Text.AlignHCenter
         text: view.loading ? "Opening" : view.loadError
-        color: view.loadError !== "" ? Color.urgent : Util.alpha(Color.popups.text, 0.6)
+        color: view.loadError !== "" ? Commons.Color.urgent : Util.alpha(Commons.Color.popups.text, 0.6)
         font.family: Style.font.family
         font.pixelSize: Style.font.body
         wrapMode: Text.Wrap
@@ -583,7 +584,7 @@ Rectangle {
         visible: view.ready
         text: view.position + "   UTF-8" + (view.bom ? " with BOM" : "") + "   " + (view.crlf ? "Windows line endings" : "Unix line endings")
           + (view.writable ? "" : "   Read only")
-        color: Util.alpha(Color.popups.text, 0.5)
+        color: Util.alpha(Commons.Color.popups.text, 0.5)
         font.family: Style.font.family
         font.pixelSize: Style.font.caption
       }
@@ -594,7 +595,7 @@ Rectangle {
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
         text: view.notice
-        color: view.noticeIsError ? Color.urgent : Util.alpha(Color.popups.text, 0.7)
+        color: view.noticeIsError ? Commons.Color.urgent : Util.alpha(Commons.Color.popups.text, 0.7)
         font.family: Style.font.family
         font.pixelSize: Style.font.caption
       }
@@ -603,7 +604,7 @@ Rectangle {
     Rectangle {
       anchors.fill: parent
       visible: view.prompt !== ""
-      color: Util.alpha(Color.popups.background, 0.75)
+      color: Util.alpha(Commons.Color.popups.background, 0.75)
       radius: Style.cornerRadius
 
       MouseArea { anchors.fill: parent }
@@ -613,9 +614,9 @@ Rectangle {
         anchors.centerIn: parent
         width: Math.min(parent.width - Style.space(40), Style.space(420))
         height: promptColumn.implicitHeight + Style.space(28)
-        color: Color.popups.background
+        color: Commons.Color.popups.background
         border.width: Math.max(1, Style.space(1))
-        border.color: Color.popups.border
+        border.color: Commons.Color.popups.border
         radius: Style.cornerRadius
 
         Column {
@@ -633,7 +634,7 @@ Rectangle {
             text: view.prompt === "unsaved" ? "Save the changes to " + view.name + " before closing?"
               : (view.conflictDeleted ? view.name + " was deleted since you opened it. Save it again, or keep editing?"
                 : view.name + " changed on disk since you opened it. Overwrite it with your version, or load the new one and lose your changes?")
-            color: Color.popups.text
+            color: Commons.Color.popups.text
             font.family: Style.font.family
             font.pixelSize: Style.font.bodySmall
             wrapMode: Text.Wrap

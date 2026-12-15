@@ -1,6 +1,7 @@
 import QtQuick 6.11
 import QtMultimedia
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "../Model.js" as Model
 import "../Icons.js" as Icons
@@ -90,8 +91,8 @@ Item {
 
   QtObject {
     id: sliderColors
-    property color foreground: Color.popups.text
-    property color background: Color.popups.background
+    property color foreground: Commons.Color.popups.text
+    property color background: Commons.Color.popups.background
   }
 
   TextMetrics {
@@ -115,7 +116,7 @@ Item {
       width: Math.max(Style.space(64), Math.min(Style.space(260), layout.width, room))
       height: width
       radius: Style.cornerRadius
-      color: Util.alpha(Color.popups.text, 0.06)
+      color: Util.alpha(Commons.Color.popups.text, 0.06)
       clip: true
 
       ThumbImage {
@@ -132,7 +133,7 @@ Item {
         anchors.centerIn: parent
         visible: !cover.visible
         text: Icons.glyphForCategory("audio")
-        color: Util.alpha(Color.popups.text, 0.7)
+        color: Util.alpha(Commons.Color.popups.text, 0.7)
         font.family: Style.font.family
         font.pixelSize: Math.round(art.height * 0.4)
       }
@@ -148,7 +149,7 @@ Item {
         width: parent.width
         visible: text !== ""
         text: audio.title
-        color: Color.popups.text
+        color: Commons.Color.popups.text
         font.family: Style.font.family
         font.pixelSize: Style.font.subtitle
         horizontalAlignment: Text.AlignHCenter
@@ -160,7 +161,7 @@ Item {
         width: parent.width
         visible: text !== ""
         text: [audio.artist, audio.album].filter(function (part) { return part !== "" }).join("  ·  ")
-        color: Util.alpha(Color.popups.text, 0.6)
+        color: Util.alpha(Commons.Color.popups.text, 0.6)
         font.family: Style.font.family
         font.pixelSize: Style.font.body
         horizontalAlignment: Text.AlignHCenter
@@ -182,7 +183,7 @@ Item {
         width: timeMetrics.advanceWidth + Style.space(2)
         horizontalAlignment: Text.AlignRight
         text: Model.formatDuration(audio.shownPosition)
-        color: Util.alpha(Color.popups.text, 0.6)
+        color: Util.alpha(Commons.Color.popups.text, 0.6)
         font: timeMetrics.font
       }
 
@@ -210,7 +211,7 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         width: timeMetrics.advanceWidth + Style.space(2)
         text: Model.formatDuration(player.duration)
-        color: Util.alpha(Color.popups.text, 0.6)
+        color: Util.alpha(Commons.Color.popups.text, 0.6)
         font: timeMetrics.font
       }
     }
@@ -277,7 +278,7 @@ Item {
         visible: audio.failed
         text: "Can't play this file" + (audio.cleanError !== "" ? ": " + audio.cleanError
           : (player.errorString !== "" ? ": " + player.errorString : ""))
-        color: Util.alpha(Color.popups.text, 0.6)
+        color: Util.alpha(Commons.Color.popups.text, 0.6)
         font.family: Style.font.family
         font.pixelSize: Style.font.body
         horizontalAlignment: Text.AlignHCenter
@@ -291,7 +292,7 @@ Item {
       width: parent.width
       visible: !audio.failed
       text: audio.preparing ? "Getting the audio ready" : "K play or pause     Shift+Arrows skip 5 seconds     M mute"
-      color: Util.alpha(Color.popups.text, 0.4)
+      color: Util.alpha(Commons.Color.popups.text, 0.4)
       font.family: Style.font.family
       font.pixelSize: Style.font.caption
       horizontalAlignment: Text.AlignHCenter

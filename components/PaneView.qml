@@ -2,6 +2,7 @@ import QtQuick 6.11
 import QtQuick.Controls
 import Quickshell
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "../Model.js" as Model
 import "../Icons.js" as Icons
@@ -946,10 +947,10 @@ Item {
     onTriggered: pane.applyChanges()
   }
 
-  readonly property color fg: Color.foreground
-  readonly property color bg: Color.background
-  readonly property color accent: Color.accent
-  readonly property color muted: Color.muted
+  readonly property color fg: Commons.Color.foreground
+  readonly property color bg: Commons.Color.background
+  readonly property color accent: Commons.Color.accent
+  readonly property color muted: Commons.Color.muted
 
   Rectangle {
     id: dragBadge
@@ -1264,7 +1265,7 @@ Item {
                     visible: !rowThumb.visible
                     opacity: row.isCut ? 0.3 : 1
                     text: Icons.glyphFor(row.entry)
-                    color: row.entry.isBroken ? Color.urgent
+                    color: row.entry.isBroken ? Commons.Color.urgent
                       : (row.entry.isDir ? pane.accent : Util.alpha(pane.fg, 0.75))
                     font.family: Style.font.family
                     font.pixelSize: pane.scaled(Style.font.icon)
@@ -1458,7 +1459,7 @@ Item {
                 visible: !compactThumb.visible
                 opacity: cell.isCut ? 0.3 : 1
                 text: Icons.glyphFor(cell.entry)
-                color: cell.entry.isBroken ? Color.urgent
+                color: cell.entry.isBroken ? Commons.Color.urgent
                   : (cell.entry.isDir ? pane.accent : Util.alpha(pane.fg, 0.75))
                 font.family: Style.font.family
                 font.pixelSize: pane.scaled(Style.font.icon)
@@ -1520,7 +1521,7 @@ Item {
                 visible: !thumb.visible
                 opacity: cell.isCut ? 0.3 : 1
                 text: Icons.glyphFor(cell.entry)
-                color: cell.entry.isBroken ? Color.urgent
+                color: cell.entry.isBroken ? Commons.Color.urgent
                   : (cell.entry.isDir ? pane.accent : Util.alpha(pane.fg, 0.8))
                 font.family: Style.font.family
                 font.pixelSize: pane.scaled(pane.galleryView ? Style.font.displayLarge * 2 : Style.font.displayLarge)
@@ -1611,7 +1612,7 @@ Item {
       width: parent.width - Style.space(40)
       horizontalAlignment: Text.AlignHCenter
       text: pane.errorMessage
-      color: Color.urgent
+      color: Commons.Color.urgent
       font.family: Style.font.family
       font.pixelSize: Style.font.body
       wrapMode: Text.Wrap

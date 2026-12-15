@@ -1,5 +1,6 @@
 import QtQuick 6.11
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "../Model.js" as Model
 import "../Icons.js" as Icons
@@ -91,10 +92,10 @@ Item {
   Rectangle {
     anchors.fill: parent
     radius: Style.cornerRadius
-    color: Util.alpha(Color.foreground, 0.05)
+    color: Util.alpha(Commons.Color.foreground, 0.05)
     border.width: (barHover.hovered || bar.pathFocused || bar.filterFocused) ? Math.max(1, Style.space(1)) : 0
     border.color: bar.findMode && bar.filterFocused
-      ? Util.alpha(Color.urgent, 0.55) : Util.alpha(Color.accent, 0.4)
+      ? Util.alpha(Commons.Color.urgent, 0.55) : Util.alpha(Commons.Color.accent, 0.4)
 
     HoverHandler { id: barHover }
 
@@ -152,7 +153,7 @@ Item {
                   anchors.verticalCenter: parent.verticalCenter
                   visible: index > 0
                   text: " " + Icons.actionGlyph("chevronRight") + " "
-                  color: Util.alpha(Color.foreground, 0.35)
+                  color: Util.alpha(Commons.Color.foreground, 0.35)
                   font.family: Style.font.family
                   font.pixelSize: Style.font.caption
                 }
@@ -161,7 +162,7 @@ Item {
                   width: crumbLabel.implicitWidth + Style.space(8)
                   height: Style.space(20)
                   radius: Style.cornerRadius
-                  color: crumbDrop.containsDrag ? Util.alpha(Color.accent, 0.2) : crumbHover.hovered ? Util.alpha(Color.foreground, 0.12) : "transparent"
+                  color: crumbDrop.containsDrag ? Util.alpha(Commons.Color.accent, 0.2) : crumbHover.hovered ? Util.alpha(Commons.Color.foreground, 0.12) : "transparent"
 
                   DropTarget {
                     id: crumbDrop
@@ -179,7 +180,7 @@ Item {
                     anchors.centerIn: parent
                     text: modelData.label
                     color: index === bar.crumbs.length - 1
-                      ? Color.foreground : Util.alpha(Color.foreground, 0.65)
+                      ? Commons.Color.foreground : Util.alpha(Commons.Color.foreground, 0.65)
                     font.family: Style.font.family
                     font.pixelSize: Style.font.bodySmall
                   }
@@ -202,9 +203,9 @@ Item {
           anchors.leftMargin: Style.space(10)
           anchors.rightMargin: Style.space(4)
           visible: bar.editing
-          color: Color.foreground
-          selectionColor: Util.alpha(Color.accent, 0.45)
-          selectedTextColor: Color.foreground
+          color: Commons.Color.foreground
+          selectionColor: Util.alpha(Commons.Color.accent, 0.45)
+          selectedTextColor: Commons.Color.foreground
           font.family: Style.font.family
           font.pixelSize: Style.font.bodySmall
           clip: true
@@ -237,7 +238,7 @@ Item {
           width: Style.space(24)
           height: Style.space(20)
           radius: Style.cornerRadius
-          color: iconHover.hovered ? Util.alpha(Color.foreground, 0.12) : "transparent"
+          color: iconHover.hovered ? Util.alpha(Commons.Color.foreground, 0.12) : "transparent"
 
           HoverHandler { id: iconHover }
 
@@ -245,7 +246,7 @@ Item {
             textFormat: Text.PlainText
             anchors.centerIn: parent
             text: Icons.actionGlyph("search")
-            color: Util.alpha(Color.foreground, iconHover.hovered ? 0.8 : 0.45)
+            color: Util.alpha(Commons.Color.foreground, iconHover.hovered ? 0.8 : 0.45)
             font.family: Style.font.family
             font.pixelSize: Style.font.iconSmall
           }
@@ -266,9 +267,9 @@ Item {
       height: parent.height
       radius: Style.cornerRadius
       clip: true
-      color: Color.background
+      color: Commons.Color.background
       border.width: Math.max(1, Style.space(1))
-      border.color: bar.findMode ? Util.alpha(Color.urgent, 0.6) : Util.alpha(Color.accent, 0.5)
+      border.color: bar.findMode ? Util.alpha(Commons.Color.urgent, 0.6) : Util.alpha(Commons.Color.accent, 0.5)
 
       Behavior on width { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
 
@@ -285,7 +286,7 @@ Item {
           textFormat: Text.PlainText
           anchors.verticalCenter: parent.verticalCenter
           text: Icons.actionGlyph("search")
-          color: bar.findMode ? Color.urgent : Util.alpha(Color.foreground, 0.6)
+          color: bar.findMode ? Commons.Color.urgent : Util.alpha(Commons.Color.foreground, 0.6)
           font.family: Style.font.family
           font.pixelSize: Style.font.iconSmall
         }
@@ -301,7 +302,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             visible: filterInput.text.length === 0
             text: bar.findMode ? "Search this folder and everything in it" : "Filter this folder"
-            color: Util.alpha(Color.foreground, 0.35)
+            color: Util.alpha(Commons.Color.foreground, 0.35)
             font.family: Style.font.family
             font.pixelSize: Style.font.bodySmall
             elide: Text.ElideRight
@@ -312,9 +313,9 @@ Item {
             id: filterInput
             anchors.fill: parent
             verticalAlignment: TextInput.AlignVCenter
-            color: bar.findMode ? Color.urgent : Color.foreground
-            selectionColor: Util.alpha(Color.accent, 0.45)
-            selectedTextColor: Color.foreground
+            color: bar.findMode ? Commons.Color.urgent : Commons.Color.foreground
+            selectionColor: Util.alpha(Commons.Color.accent, 0.45)
+            selectedTextColor: Commons.Color.foreground
             font.family: Style.font.family
             font.pixelSize: Style.font.bodySmall
             clip: true
@@ -343,7 +344,7 @@ Item {
           textFormat: Text.PlainText
           anchors.verticalCenter: parent.verticalCenter
           text: Icons.actionGlyph("close")
-          color: closeHover.hovered ? Color.urgent : Util.alpha(Color.foreground, 0.45)
+          color: closeHover.hovered ? Commons.Color.urgent : Util.alpha(Commons.Color.foreground, 0.45)
           font.family: Style.font.family
           font.pixelSize: Style.font.iconSmall
 

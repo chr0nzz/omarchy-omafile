@@ -1,5 +1,6 @@
 import QtQuick 6.11
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 Item {
@@ -8,7 +9,7 @@ Item {
   property string label: ""
   property string glyph: ""
   property string trailing: ""
-  property color foreground: Color.popups.text
+  property color foreground: Commons.Color.popups.text
   property bool highlighted: false
   property bool enabled: true
 
@@ -21,7 +22,7 @@ Item {
     anchors.fill: parent
     radius: Style.cornerRadius
     color: place.highlighted
-      ? Util.alpha(Color.accent, 0.18)
+      ? Util.alpha(Commons.Color.accent, 0.18)
       : (rowHover.hovered && place.enabled ? Util.alpha(place.foreground, 0.09) : "transparent")
 
     HoverHandler { id: rowHover }
@@ -43,7 +44,7 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         visible: place.glyph !== ""
         text: place.glyph
-        color: place.highlighted ? Color.accent : Util.alpha(place.foreground, 0.65)
+        color: place.highlighted ? Commons.Color.accent : Util.alpha(place.foreground, 0.65)
         font.family: Style.font.family
         font.pixelSize: Style.font.iconSmall
       }

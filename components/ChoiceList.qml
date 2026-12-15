@@ -1,6 +1,7 @@
 import QtQuick 6.11
 import QtQuick.Controls
 import qs.Commons
+import qs.Commons as Commons
 
 Rectangle {
   id: list
@@ -11,9 +12,9 @@ Rectangle {
   signal picked(string value)
 
   height: Math.min(scroll.implicitHeight, Style.space(190)) + Style.space(8)
-  color: Color.popups.background
+  color: Commons.Color.popups.background
   border.width: Math.max(1, Style.space(1))
-  border.color: Color.popups.border
+  border.color: Commons.Color.popups.border
   radius: Style.cornerRadius
 
   Text {
@@ -21,7 +22,7 @@ Rectangle {
     anchors.centerIn: parent
     visible: list.options.length === 0
     text: list.emptyLabel
-    color: Util.alpha(Color.popups.text, 0.5)
+    color: Util.alpha(Commons.Color.popups.text, 0.5)
     font.family: Style.font.family
     font.pixelSize: Style.font.bodySmall
   }
@@ -60,7 +61,7 @@ Rectangle {
             anchors.fill: parent
             visible: rowHover.hovered
             radius: Style.cornerRadius
-            color: Util.alpha(Color.popups.text, 0.1)
+            color: Util.alpha(Commons.Color.popups.text, 0.1)
           }
 
           HoverHandler { id: rowHover }
@@ -73,8 +74,8 @@ Rectangle {
             anchors.leftMargin: Style.space(8)
             anchors.rightMargin: Style.space(6)
             text: modelData.label
-            color: modelData.needsAuth ? Util.alpha(Color.popups.text, 0.38)
-              : (rowHover.hovered ? Color.popups.text : Util.alpha(Color.popups.text, 0.85))
+            color: modelData.needsAuth ? Util.alpha(Commons.Color.popups.text, 0.38)
+              : (rowHover.hovered ? Commons.Color.popups.text : Util.alpha(Commons.Color.popups.text, 0.85))
             font.family: Style.font.family
             font.pixelSize: Style.font.bodySmall
             elide: Text.ElideRight
@@ -88,7 +89,7 @@ Rectangle {
             anchors.rightMargin: Style.space(8)
             visible: modelData.needsAuth === true && !list.guard
             text: "authenticate"
-            color: Util.alpha(Color.popups.text, 0.38)
+            color: Util.alpha(Commons.Color.popups.text, 0.38)
             font.family: Style.font.family
             font.pixelSize: Style.font.caption
           }

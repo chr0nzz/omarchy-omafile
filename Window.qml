@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Wayland
 import Quickshell.Hyprland
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "Model.js" as Model
 import "components"
@@ -211,7 +212,7 @@ Item {
       required property int slot
       visible: true
       title: Model.windowTitle(slot)
-      color: Color.background
+      color: Commons.Color.background
       implicitWidth: 1100
       implicitHeight: 720
       minimumSize: Qt.size(640, 420)
@@ -244,7 +245,7 @@ Item {
       required property var modelData
       visible: true
       title: host.pickerTitle
-      color: Color.background
+      color: Commons.Color.background
       implicitWidth: 1100
       implicitHeight: 720
       minimumSize: Qt.size(640, 420)
@@ -298,7 +299,7 @@ Item {
 
     Rectangle {
       anchors.fill: parent
-      color: Util.alpha(Color.background, 0.55)
+      color: Util.alpha(Commons.Color.background, 0.55)
 
       MouseArea {
         anchors.fill: parent
@@ -314,10 +315,10 @@ Item {
       anchors.centerIn: parent
       width: Math.min(parent.width - Style.space(80), Style.space(1100))
       height: Math.min(parent.height - Style.space(80), Style.space(760))
-      color: Color.background
+      color: Commons.Color.background
       radius: Style.cornerRadius
       border.width: Math.max(1, Style.space(1))
-      border.color: Color.popups.border
+      border.color: Commons.Color.popups.border
       clip: true
 
       MouseArea { anchors.fill: parent }

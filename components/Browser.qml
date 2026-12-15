@@ -2,6 +2,7 @@ import QtQuick 6.11
 import QtQuick.Controls
 import Quickshell
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "../Model.js" as Model
 import "../Icons.js" as Icons
@@ -2967,7 +2968,7 @@ Item {
         id: toolbar
         width: parent.width
         height: Style.space(38)
-        color: Util.alpha(Color.foreground, 0.04)
+        color: Util.alpha(Commons.Color.foreground, 0.04)
 
         Row {
           id: navButtons
@@ -3272,12 +3273,12 @@ Item {
         width: parent.width
         height: Style.space(48)
         visible: root.picking
-        color: Util.alpha(Color.accent, 0.08)
+        color: Util.alpha(Commons.Color.accent, 0.08)
 
         Rectangle {
           width: parent.width
           height: Math.max(1, Style.space(1))
-          color: Util.alpha(Color.accent, 0.35)
+          color: Util.alpha(Commons.Color.accent, 0.35)
         }
 
         Row {
@@ -3295,7 +3296,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             width: Math.min(implicitWidth, pickLeft.width * (root.pickNeedsName ? 0.35 : 1))
             text: root.pickTitle()
-            color: Color.foreground
+            color: Commons.Color.foreground
             font.family: Style.font.family
             font.pixelSize: Style.font.body
             elide: Text.ElideRight
@@ -3359,7 +3360,7 @@ Item {
         id: statusBar
         width: parent.width
         height: Style.space(24)
-        color: Util.alpha(Color.foreground, 0.04)
+        color: Util.alpha(Commons.Color.foreground, 0.04)
 
         Row {
           anchors.fill: parent
@@ -3383,7 +3384,7 @@ Item {
               return Model.formatCount(p.rows.length, "item", "items")
                 + (p.truncated ? " (folder too large, showing the first " + p.total + ")" : "")
             }
-            color: Util.alpha(Color.foreground, 0.6)
+            color: Util.alpha(Commons.Color.foreground, 0.6)
             font.family: Style.font.family
             font.pixelSize: Style.font.caption
           }
@@ -3392,7 +3393,7 @@ Item {
             textFormat: Text.PlainText
             anchors.verticalCenter: parent.verticalCenter
             text: root.statusText
-            color: Util.alpha(Color.foreground, 0.45)
+            color: Util.alpha(Commons.Color.foreground, 0.45)
             font.family: Style.font.family
             font.pixelSize: Style.font.caption
             elide: Text.ElideRight
@@ -3409,8 +3410,8 @@ Item {
           width: chipRow.implicitWidth + Style.space(14)
           height: Style.space(18)
           radius: Style.cornerRadius
-          color: root.transfersOpen ? Util.alpha(Color.accent, 0.2)
-            : (chipHover.hovered ? Util.alpha(Color.foreground, 0.1) : "transparent")
+          color: root.transfersOpen ? Util.alpha(Commons.Color.accent, 0.2)
+            : (chipHover.hovered ? Util.alpha(Commons.Color.foreground, 0.1) : "transparent")
 
           HoverHandler { id: chipHover }
 
@@ -3428,7 +3429,7 @@ Item {
               textFormat: Text.PlainText
               anchors.verticalCenter: parent.verticalCenter
               text: Icons.actionGlyph(root.runningTransfers > 0 ? "copy" : "check")
-              color: root.runningTransfers > 0 ? Color.accent : Util.alpha(Color.foreground, 0.55)
+              color: root.runningTransfers > 0 ? Commons.Color.accent : Util.alpha(Commons.Color.foreground, 0.55)
               font.family: Style.font.family
               font.pixelSize: Style.font.caption
             }
@@ -3439,13 +3440,13 @@ Item {
               width: Style.space(48)
               height: Style.space(4)
               radius: height / 2
-              color: Util.alpha(Color.foreground, 0.15)
+              color: Util.alpha(Commons.Color.foreground, 0.15)
 
               Rectangle {
                 width: parent.width * (root.service ? root.service.transferFraction : 0)
                 height: parent.height
                 radius: parent.radius
-                color: Color.accent
+                color: Commons.Color.accent
               }
             }
 
@@ -3455,7 +3456,7 @@ Item {
               text: root.runningTransfers > 0
                 ? Model.formatCount(root.runningTransfers, "transfer", "transfers")
                 : Model.formatCount(root.transferCount, "transfer done", "transfers done")
-              color: Util.alpha(Color.foreground, 0.6)
+              color: Util.alpha(Commons.Color.foreground, 0.6)
               font.family: Style.font.family
               font.pixelSize: Style.font.caption
             }
@@ -3464,7 +3465,7 @@ Item {
               textFormat: Text.PlainText
               anchors.verticalCenter: parent.verticalCenter
               text: Icons.actionGlyph(root.transfersOpen ? "chevronDown" : "chevronUp")
-              color: Util.alpha(Color.foreground, 0.45)
+              color: Util.alpha(Commons.Color.foreground, 0.45)
               font.family: Style.font.family
               font.pixelSize: Style.font.caption
             }
@@ -3479,7 +3480,7 @@ Item {
           anchors.verticalCenter: parent.verticalCenter
           visible: text !== ""
           text: root.service ? (root.service.bookmarksError || root.service.helperError || "") : ""
-          color: Color.urgent
+          color: Commons.Color.urgent
           font.family: Style.font.family
           font.pixelSize: Style.font.caption
           elide: Text.ElideRight
@@ -3520,9 +3521,9 @@ Item {
       y: Math.max(0, Math.min(root.menuY, keyCatcher.height - height - Style.space(8)))
       width: root.menuWidth()
       height: menuColumn.implicitHeight + Style.space(8)
-      color: Color.menu.background
+      color: Commons.Color.menu.background
       border.width: Math.max(1, Style.space(1))
-      border.color: Color.menu.border
+      border.color: Commons.Color.menu.border
       radius: Style.cornerRadius
 
       Column {
@@ -3553,7 +3554,7 @@ Item {
               width: parent.width - Style.space(8)
               height: 1
               visible: modelData.label === "" && !menuRow.isToolRow
-              color: Util.alpha(Color.menu.text, 0.15)
+              color: Util.alpha(Commons.Color.menu.text, 0.15)
             }
 
             Text {
@@ -3564,7 +3565,7 @@ Item {
               anchors.bottomMargin: Style.space(2)
               visible: menuRow.isHeader
               text: modelData.label
-              color: Util.alpha(Color.menu.text, 0.5)
+              color: Util.alpha(Commons.Color.menu.text, 0.5)
               font.family: Style.font.family
               font.pixelSize: Style.font.caption
             }
@@ -3573,7 +3574,7 @@ Item {
               anchors.fill: parent
               visible: modelData.label !== "" && !menuRow.isHeader
               radius: Style.cornerRadius
-              color: menuRow.highlighted ? Color.menu.selectedBackground : "transparent"
+              color: menuRow.highlighted ? Commons.Color.menu.selectedBackground : "transparent"
 
               HoverHandler { id: itemHover }
 
@@ -3589,7 +3590,7 @@ Item {
                   width: Style.space(16)
                   horizontalAlignment: Text.AlignHCenter
                   text: menuRow.isZoom ? Icons.actionGlyph("search") : (modelData.glyph || "")
-                  color: Util.alpha(Color.menu.text, modelData.disabled ? 0.3 : 0.7)
+                  color: Util.alpha(Commons.Color.menu.text, modelData.disabled ? 0.3 : 0.7)
                   font.family: Style.font.family
                   font.pixelSize: Style.font.iconSmall
                 }
@@ -3599,8 +3600,8 @@ Item {
                   anchors.verticalCenter: parent.verticalCenter
                   text: modelData.label
                   color: modelData.disabled
-                    ? Util.alpha(Color.menu.text, 0.35)
-                    : (menuRow.highlighted ? Color.menu.selectedText : Color.menu.text)
+                    ? Util.alpha(Commons.Color.menu.text, 0.35)
+                    : (menuRow.highlighted ? Commons.Color.menu.selectedText : Commons.Color.menu.text)
                   font.family: Style.font.family
                   font.pixelSize: Style.font.bodySmall
                 }
@@ -3613,7 +3614,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 visible: !menuRow.isZoom && !!modelData.hint
                 text: modelData.hint || ""
-                color: Util.alpha(menuRow.highlighted ? Color.menu.selectedText : Color.menu.text, 0.45)
+                color: Util.alpha(menuRow.highlighted ? Commons.Color.menu.selectedText : Commons.Color.menu.text, 0.45)
                 font.family: Style.font.family
                 font.pixelSize: Style.font.caption
               }
@@ -3646,7 +3647,7 @@ Item {
                     width: Style.space(modelData.wide ? 44 : 22)
                     height: Style.space(20)
                     radius: Style.cornerRadius
-                    color: zoomHover.hovered && !atLimit ? Util.alpha(Color.menu.text, 0.12) : "transparent"
+                    color: zoomHover.hovered && !atLimit ? Util.alpha(Commons.Color.menu.text, 0.12) : "transparent"
 
                     HoverHandler { id: zoomHover }
 
@@ -3654,7 +3655,7 @@ Item {
                       textFormat: Text.PlainText
                       anchors.centerIn: parent
                       text: modelData.wide ? Math.round(root.viewScale * 100) + "%" : modelData.text
-                      color: Util.alpha(menuRow.highlighted ? Color.menu.selectedText : Color.menu.text,
+                      color: Util.alpha(menuRow.highlighted ? Commons.Color.menu.selectedText : Commons.Color.menu.text,
                         parent.atLimit ? 0.3 : 1)
                       font.family: Style.font.family
                       font.pixelSize: modelData.wide ? Style.font.caption : Style.font.bodySmall
@@ -3692,7 +3693,7 @@ Item {
                     textFormat: Text.PlainText
                     visible: !modelData.first
                     text: "   |   "
-                    color: Util.alpha(Color.menu.text, 0.4)
+                    color: Util.alpha(Commons.Color.menu.text, 0.4)
                     font.family: Style.font.family
                     font.pixelSize: Style.font.caption
                     anchors.verticalCenter: parent.verticalCenter
@@ -3703,7 +3704,7 @@ Item {
                     color: toolItemHover.hovered || (root.menuCursor === menuRow.index
                       && (root.toolChoice === index
                         || (root.toolChoice < 0 && root.toolAllowed(menuRow.modelData, index))))
-                      ? Color.menu.selectedText : Color.menu.text
+                      ? Commons.Color.menu.selectedText : Commons.Color.menu.text
                     opacity: modelData.disabled ? 0.35 : 1
                     font.family: Style.font.family
                     font.pixelSize: Style.font.caption
@@ -3732,7 +3733,7 @@ Item {
       objectName: "previewScrim"
       anchors.fill: parent
       visible: root.previewOpen
-      color: Util.alpha(Color.background, 0.7)
+      color: Util.alpha(Commons.Color.background, 0.7)
 
       MouseArea {
         anchors.fill: parent
@@ -3745,9 +3746,9 @@ Item {
         anchors.centerIn: parent
         width: Math.max(Style.space(240), parent.width - Style.space(60))
         height: Math.max(Style.space(200), parent.height - Style.space(60))
-        color: Color.popups.background
+        color: Commons.Color.popups.background
         border.width: Math.max(1, Style.space(1))
-        border.color: Color.popups.border
+        border.color: Commons.Color.popups.border
         radius: Style.cornerRadius
 
         MouseArea { anchors.fill: parent }
@@ -3771,7 +3772,7 @@ Item {
               textFormat: Text.PlainText
               width: parent.width
               text: root.previewEntry ? root.previewEntry.name : ""
-              color: Color.popups.text
+              color: Commons.Color.popups.text
               font.family: Style.font.family
               font.pixelSize: Style.font.subtitle
               elide: Text.ElideMiddle
@@ -3781,7 +3782,7 @@ Item {
               textFormat: Text.PlainText
               width: parent.width
               text: root.previewDetails()
-              color: Util.alpha(Color.popups.text, 0.55)
+              color: Util.alpha(Commons.Color.popups.text, 0.55)
               font.family: Style.font.family
               font.pixelSize: Style.font.caption
               elide: Text.ElideRight
@@ -3901,8 +3902,8 @@ Item {
               selectByMouse: true
               textFormat: TextEdit.PlainText
               text: root.previewText
-              color: Color.popups.text
-              selectionColor: Util.alpha(Color.accent, 0.35)
+              color: Commons.Color.popups.text
+              selectionColor: Util.alpha(Commons.Color.accent, 0.35)
               font.family: Style.font.family
               font.pixelSize: Style.font.bodySmall
             }
@@ -3912,7 +3913,7 @@ Item {
               y: previewTextItem.implicitHeight + Style.space(8)
               visible: root.previewTruncated
               text: "Showing the first 256 KB"
-              color: Util.alpha(Color.popups.text, 0.5)
+              color: Util.alpha(Commons.Color.popups.text, 0.5)
               font.family: Style.font.family
               font.pixelSize: Style.font.caption
             }
@@ -3950,7 +3951,7 @@ Item {
               textFormat: Text.PlainText
               anchors.horizontalCenter: parent.horizontalCenter
               text: Icons.glyphFor(root.previewEntry)
-              color: root.previewEntry && root.previewEntry.isDir ? Color.accent : Util.alpha(Color.popups.text, 0.7)
+              color: root.previewEntry && root.previewEntry.isDir ? Commons.Color.accent : Util.alpha(Commons.Color.popups.text, 0.7)
               font.family: Style.font.family
               font.pixelSize: Style.font.displayLarge * 3
             }
@@ -3965,7 +3966,7 @@ Item {
                   : (root.previewKind === "remoteaudio" ? "Audio preview is off for network folders. Press Enter to open it."
                   : (root.previewKind === "audio" ? "Playing audio here needs the qt6-multimedia package"
                     : "No preview for this kind of file")))))
-              color: Util.alpha(Color.popups.text, 0.55)
+              color: Util.alpha(Commons.Color.popups.text, 0.55)
               font.family: Style.font.family
               font.pixelSize: Style.font.body
             }
@@ -4004,7 +4005,7 @@ Item {
       id: dialogScrim
       anchors.fill: parent
       visible: root.dialogMode !== ""
-      color: Util.alpha(Color.background, 0.6)
+      color: Util.alpha(Commons.Color.background, 0.6)
 
       MouseArea {
         anchors.fill: parent
@@ -4022,9 +4023,9 @@ Item {
           : (root.dialogMode === "properties" ? Style.space(460)
           : (root.dialogMode === "openwith" ? Style.space(540) : Style.space(360)))))
         height: dialogColumn.implicitHeight + Style.space(28)
-        color: Color.popups.background
+        color: Commons.Color.popups.background
         border.width: Math.max(1, Style.space(1))
-        border.color: Color.popups.border
+        border.color: Commons.Color.popups.border
         radius: Style.cornerRadius
 
         MouseArea { anchors.fill: parent }
@@ -4045,7 +4046,7 @@ Item {
             width: parent.width
             elide: Text.ElideMiddle
             text: root.dialogTitle
-            color: Color.popups.text
+            color: Commons.Color.popups.text
             font.family: Style.font.family
             font.pixelSize: Style.font.subtitle
           }
@@ -4079,7 +4080,7 @@ Item {
             width: parent.width
             visible: root.dialogMode === "newlink"
             text: "Type the absolute path to link to. A relative path is accepted too: it resolves to an absolute link against this folder."
-            color: Util.alpha(Color.popups.text, 0.55)
+            color: Util.alpha(Commons.Color.popups.text, 0.55)
             font.family: Style.font.family
             font.pixelSize: Style.font.caption
             wrapMode: Text.Wrap
@@ -4127,7 +4128,7 @@ Item {
             text: root.transcodeResolution === "lossless"
               ? "A new file is made next to each one. Nothing is replaced. A lossless repack keeps every pixel and the photo's metadata, so the JPG can be rebuilt exactly with djxl."
               : "A new file is made next to each one. Nothing is replaced."
-            color: Util.alpha(Color.popups.text, 0.6)
+            color: Util.alpha(Commons.Color.popups.text, 0.6)
             font.family: Style.font.family
             font.pixelSize: Style.font.caption
             wrapMode: Text.Wrap
@@ -4138,7 +4139,7 @@ Item {
             width: parent.width
             visible: root.dialogError !== ""
             text: root.dialogError
-            color: Color.urgent
+            color: Commons.Color.urgent
             font.family: Style.font.family
             font.pixelSize: Style.font.bodySmall
             wrapMode: Text.Wrap
@@ -4163,7 +4164,7 @@ Item {
             height: Style.space(30)
             visible: root.canRunTyped
             color: (runHover.hovered || root.appCursor < 0)
-              ? Util.alpha(Color.foreground, 0.08) : "transparent"
+              ? Util.alpha(Commons.Color.foreground, 0.08) : "transparent"
             radius: Style.cornerRadius
 
             HoverHandler { id: runHover }
@@ -4176,7 +4177,7 @@ Item {
               anchors.leftMargin: Style.space(8)
               anchors.rightMargin: Style.space(8)
               text: "Run " + root.appFilter
-              color: Color.popups.text
+              color: Commons.Color.popups.text
               font.family: Style.font.family
               font.pixelSize: Style.font.bodySmall
               elide: Text.ElideRight
@@ -4210,7 +4211,7 @@ Item {
               height: Style.space(26)
               required property int index
               color: (appHover.hovered || root.appCursor === index)
-                ? Util.alpha(Color.foreground, 0.08) : "transparent"
+                ? Util.alpha(Commons.Color.foreground, 0.08) : "transparent"
               radius: Style.cornerRadius
 
               HoverHandler { id: appHover }
@@ -4238,7 +4239,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.leftMargin: Style.space(8)
                 text: modelData.name
-                color: Color.popups.text
+                color: Commons.Color.popups.text
                 font.family: Style.font.family
                 font.pixelSize: Style.font.bodySmall
                 elide: Text.ElideRight
@@ -4296,7 +4297,7 @@ Item {
                     anchors.bottom: parent.bottom
                     visible: modelData.section !== undefined
                     text: modelData.section ? modelData.section : ""
-                    color: Color.accent
+                    color: Commons.Color.accent
                     font.family: Style.font.family
                     font.pixelSize: Style.font.caption
                   }
@@ -4311,7 +4312,7 @@ Item {
                     width: Style.space(220)
                     wrapMode: Text.Wrap
                     text: modelData.keys ? modelData.keys : ""
-                    color: Color.popups.text
+                    color: Commons.Color.popups.text
                     font.family: Style.font.family
                     font.pixelSize: Style.font.bodySmall
                   }
@@ -4327,7 +4328,7 @@ Item {
                     anchors.topMargin: Style.space(2)
                     visible: modelData.section === undefined
                     text: modelData.label ? modelData.label : ""
-                    color: Util.alpha(Color.popups.text, 0.65)
+                    color: Util.alpha(Commons.Color.popups.text, 0.65)
                     font.family: Style.font.family
                     font.pixelSize: Style.font.bodySmall
                     wrapMode: Text.Wrap
@@ -4360,8 +4361,8 @@ Item {
                   height: Style.space(28)
                   radius: Style.cornerRadius
                   color: root.settingsSection === modelData.key
-                    ? Util.alpha(Color.accent, 0.18)
-                    : (navHover.hovered ? Util.alpha(Color.foreground, 0.08) : "transparent")
+                    ? Util.alpha(Commons.Color.accent, 0.18)
+                    : (navHover.hovered ? Util.alpha(Commons.Color.foreground, 0.08) : "transparent")
 
                   HoverHandler { id: navHover }
 
@@ -4373,7 +4374,7 @@ Item {
                     anchors.leftMargin: Style.space(10)
                     anchors.rightMargin: Style.space(6)
                     text: modelData.label
-                    color: Color.popups.text
+                    color: Commons.Color.popups.text
                     font.family: Style.font.family
                     font.pixelSize: Style.font.bodySmall
                     elide: Text.ElideRight
@@ -4390,7 +4391,7 @@ Item {
             Rectangle {
               width: Math.max(1, Style.space(1))
               height: parent.height
-              color: Util.alpha(Color.foreground, 0.12)
+              color: Util.alpha(Commons.Color.foreground, 0.12)
             }
 
             Flickable {
@@ -4459,7 +4460,7 @@ Item {
                     width: parent.width
                     visible: root.service ? root.service.filePickerError !== "" : false
                     text: root.service ? root.service.filePickerError : ""
-                    color: Color.urgent
+                    color: Commons.Color.urgent
                     font.family: Style.font.family
                     font.pixelSize: Style.font.caption
                     wrapMode: Text.Wrap
@@ -4481,7 +4482,7 @@ Item {
                     textFormat: Text.PlainText
                     width: parent.width
                     text: "Press Enter to save"
-                    color: Util.alpha(Color.popups.text, 0.5)
+                    color: Util.alpha(Commons.Color.popups.text, 0.5)
                     font.family: Style.font.family
                     font.pixelSize: Style.font.caption
                   }
@@ -4524,7 +4525,7 @@ Item {
                     textFormat: Text.PlainText
                     width: parent.width
                     text: "The Space preview. Bigger is sharper when you zoom in, takes a few seconds the first time, and is kept in Omafile's cache. Automatic stops at 4096 px."
-                    color: Util.alpha(Color.popups.text, 0.5)
+                    color: Util.alpha(Commons.Color.popups.text, 0.5)
                     font.family: Style.font.family
                     font.pixelSize: Style.font.caption
                     wrapMode: Text.Wrap
@@ -4590,7 +4591,7 @@ Item {
                     textFormat: Text.PlainText
                     width: parent.width
                     text: "Currently " + Math.round(root.viewScale * 100) + " percent. Ctrl with plus, minus, zero or the scroll wheel also works."
-                    color: Util.alpha(Color.popups.text, 0.6)
+                    color: Util.alpha(Commons.Color.popups.text, 0.6)
                     font.family: Style.font.family
                     font.pixelSize: Style.font.caption
                     wrapMode: Text.Wrap
@@ -4620,7 +4621,7 @@ Item {
                     textFormat: Text.PlainText
                     width: parent.width
                     text: "Extra lines under names in grid view. More of them appear as you zoom in."
-                    color: Util.alpha(Color.popups.text, 0.6)
+                    color: Util.alpha(Commons.Color.popups.text, 0.6)
                     font.family: Style.font.family
                     font.pixelSize: Style.font.caption
                     wrapMode: Text.Wrap
@@ -4727,7 +4728,7 @@ Item {
                     textFormat: Text.PlainText
                     width: parent.width
                     text: "Commands such as alacritty -e nvim or omp. Leave the agent empty to follow omarchy default agent. Press Enter to save."
-                    color: Util.alpha(Color.popups.text, 0.5)
+                    color: Util.alpha(Commons.Color.popups.text, 0.5)
                     font.family: Style.font.family
                     font.pixelSize: Style.font.caption
                     wrapMode: Text.Wrap
@@ -4824,7 +4825,7 @@ Item {
                     width: parent.width
                     visible: root.hiddenDriveRows().length === 0
                     text: "No hidden drives"
-                    color: Util.alpha(Color.popups.text, 0.5)
+                    color: Util.alpha(Commons.Color.popups.text, 0.5)
                     font.family: Style.font.family
                     font.pixelSize: Style.font.caption
                   }
@@ -4853,7 +4854,7 @@ Item {
               textFormat: Text.PlainText
               width: parent.width
               text: "Address, for example smb://server/share, sftp://user@host or dav://host/path"
-              color: Util.alpha(Color.popups.text, 0.6)
+              color: Util.alpha(Commons.Color.popups.text, 0.6)
               font.family: Style.font.family
               font.pixelSize: Style.font.caption
               wrapMode: Text.Wrap
@@ -4909,7 +4910,7 @@ Item {
               width: parent.width
               visible: root.connectStatus !== ""
               text: root.connectStatus
-              color: root.connectFailed ? Color.urgent : Util.alpha(Color.popups.text, 0.7)
+              color: root.connectFailed ? Commons.Color.urgent : Util.alpha(Commons.Color.popups.text, 0.7)
               font.family: Style.font.family
               font.pixelSize: Style.font.bodySmall
               wrapMode: Text.Wrap
@@ -4928,7 +4929,7 @@ Item {
               width: parent.width
               text: root.editorPickError !== "" ? root.editorPickError
                 : "Pick how Omafile opens files in an editor. It remembers your choice."
-              color: root.editorPickError !== "" ? Color.urgent : Util.alpha(Color.popups.text, 0.7)
+              color: root.editorPickError !== "" ? Commons.Color.urgent : Util.alpha(Commons.Color.popups.text, 0.7)
               font.family: Style.font.family
               font.pixelSize: Style.font.bodySmall
               wrapMode: Text.Wrap
@@ -4944,8 +4945,8 @@ Item {
                 height: pickLabels.implicitHeight + Style.space(12)
                 radius: Style.cornerRadius
                 color: root.editorPick === modelData.value
-                  ? Util.alpha(Color.accent, 0.18)
-                  : (pickHover.hovered ? Util.alpha(Color.foreground, 0.08) : "transparent")
+                  ? Util.alpha(Commons.Color.accent, 0.18)
+                  : (pickHover.hovered ? Util.alpha(Commons.Color.foreground, 0.08) : "transparent")
 
                 HoverHandler { id: pickHover }
 
@@ -4961,7 +4962,7 @@ Item {
                     textFormat: Text.PlainText
                     width: parent.width
                     text: modelData.label
-                    color: Color.popups.text
+                    color: Commons.Color.popups.text
                     font.family: Style.font.family
                     font.pixelSize: Style.font.body
                     elide: Text.ElideRight
@@ -4972,7 +4973,7 @@ Item {
                     width: parent.width
                     visible: modelData.description !== ""
                     text: modelData.description
-                    color: Util.alpha(Color.popups.text, 0.55)
+                    color: Util.alpha(Commons.Color.popups.text, 0.55)
                     font.family: Style.font.family
                     font.pixelSize: Style.font.caption
                     elide: Text.ElideRight
@@ -5014,7 +5015,7 @@ Item {
               textFormat: Text.PlainText
               width: parent.width
               text: "Change it later in Settings, under Commands."
-              color: Util.alpha(Color.popups.text, 0.5)
+              color: Util.alpha(Commons.Color.popups.text, 0.5)
               font.family: Style.font.family
               font.pixelSize: Style.font.caption
               wrapMode: Text.Wrap
@@ -5030,7 +5031,7 @@ Item {
               textFormat: Text.PlainText
               width: parent.width
               text: "Enter the passphrase for this encrypted drive. It is not stored."
-              color: Util.alpha(Color.popups.text, 0.6)
+              color: Util.alpha(Commons.Color.popups.text, 0.6)
               font.family: Style.font.family
               font.pixelSize: Style.font.caption
               wrapMode: Text.Wrap
@@ -5052,7 +5053,7 @@ Item {
               width: parent.width
               visible: root.unlockStatus !== ""
               text: root.unlockStatus
-              color: root.unlockFailed ? Color.urgent : Util.alpha(Color.popups.text, 0.7)
+              color: root.unlockFailed ? Commons.Color.urgent : Util.alpha(Commons.Color.popups.text, 0.7)
               font.family: Style.font.family
               font.pixelSize: Style.font.bodySmall
               wrapMode: Text.Wrap
@@ -5100,7 +5101,7 @@ Item {
               textFormat: Text.PlainText
               width: parent.width
               text: root.conflictMessage()
-              color: Color.popups.text
+              color: Commons.Color.popups.text
               font.family: Style.font.family
               font.pixelSize: Style.font.bodySmall
               wrapMode: Text.Wrap

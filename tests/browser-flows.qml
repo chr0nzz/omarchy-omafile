@@ -2,6 +2,7 @@ import QtQuick 6.11
 import QtTest
 import Quickshell
 import qs.Commons
+import qs.Commons as Commons
 import "FilePlugin/components" as Plugin
 import "FilePlugin/tests" as Mocks
 import "FilePlugin/Model.js" as Model
@@ -2725,7 +2726,7 @@ ShellRoot {
         tryVerify(function () { return findChild(browser, "confirmQuestion").visible }, 3000, "the change waits for an answer")
         compare(findChild(browser, "confirmYes").text, "Yes")
         compare(findChild(browser, "confirmCancel").text, "Cancel")
-        compare(findChild(browser, "confirmCancel").foreground.toString(), Color.urgent.toString(), "Cancel is the red one")
+        compare(findChild(browser, "confirmCancel").foreground.toString(), Commons.Color.urgent.toString(), "Cancel is the red one")
         compare(findChild(browser, "applyPermissions").visible, false, "Apply waits behind the question")
         compare(mock.called("changeOwner"), null, "nothing is applied before the answer")
         mouseClick(findChild(browser, "confirmYes"))
@@ -3356,9 +3357,9 @@ ShellRoot {
         collect(findChild(browser, "dialogCard"))
         compare(boxes.length, 9, "nine boxes for the nine mode bits")
         compare(specials.length, 3, "three more down that column")
-        compare(specials[0].color.toString() === Color.accent.toString(), false, "setuid is off")
-        compare(specials[1].color.toString() === Color.accent.toString(), false, "setgid is off")
-        compare(specials[2].color.toString() === Color.accent.toString(), true, "the sticky bit is on")
+        compare(specials[0].color.toString() === Commons.Color.accent.toString(), false, "setuid is off")
+        compare(specials[1].color.toString() === Commons.Color.accent.toString(), false, "setgid is off")
+        compare(specials[2].color.toString() === Commons.Color.accent.toString(), true, "the sticky bit is on")
         mouseClick(specials[2])
         tryVerify(function () { return mode.text.indexOf("0777") === 0 }, 3000, "and the box turns it off")
         wait(150)

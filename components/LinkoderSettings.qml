@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 Column {
@@ -60,7 +61,7 @@ Column {
     width: parent.width
     textFormat: Text.PlainText
     wrapMode: Text.Wrap
-    color: Color.popups.text
+    color: Commons.Color.popups.text
     font.family: Style.font.family
     font.pixelSize: Style.font.caption
     text: "Encodes one file into a URL on this machine and opens it with the app above. The page at the Link or Make URL receives the file's content, and the link stays in browser history. Do not use it for private files."

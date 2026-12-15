@@ -1,6 +1,7 @@
 import QtQuick 6.11
 import QtQuick.Controls as QQC
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 Item {
@@ -12,10 +13,10 @@ Item {
   property string emptyText: "No matches"
   property string triggerLabel: ""
   property bool showLabel: false
-  property color foreground: Color.popups.text
-  property color background: Color.popups.background
-  property color accent: Color.accent
-  readonly property var popupBorderSpec: Border.localOrSurfaceSpec("popups", "border", Color.popups.border, Color.popups.border, Style.normalBorderWidth)
+  property color foreground: Commons.Color.popups.text
+  property color background: Commons.Color.popups.background
+  property color accent: Commons.Color.accent
+  readonly property var popupBorderSpec: Border.localOrSurfaceSpec("popups", "border", Commons.Color.popups.border, Commons.Color.popups.border, Style.normalBorderWidth)
   readonly property bool popupOpen: popup.opened
   property var filtered: options
 

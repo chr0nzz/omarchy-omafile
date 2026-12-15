@@ -1,6 +1,7 @@
 import QtQuick 6.11
 import QtQuick.Controls
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "../Model.js" as Model
 import "../Icons.js" as Icons
@@ -54,7 +55,7 @@ Rectangle {
 
   anchors.fill: parent
   visible: open
-  color: Util.alpha(Color.background, 0.7)
+  color: Util.alpha(Commons.Color.background, 0.7)
 
   function start(file, folder, withHidden) {
     if (searching) stop()
@@ -303,9 +304,9 @@ Rectangle {
     property var item: null
     property string side: ""
     readonly property var entry: view.entryFor(item)
-    color: Util.alpha(Color.foreground, 0.04)
+    color: Util.alpha(Commons.Color.foreground, 0.04)
     border.width: Math.max(1, Style.space(1))
-    border.color: Util.alpha(Color.foreground, 0.12)
+    border.color: Util.alpha(Commons.Color.foreground, 0.12)
     radius: Style.cornerRadius
 
     Column {
@@ -335,7 +336,7 @@ Rectangle {
           anchors.centerIn: parent
           visible: !cardThumb.visible
           text: Icons.glyphFor(cardRoot.entry)
-          color: Util.alpha(Color.popups.text, 0.6)
+          color: Util.alpha(Commons.Color.popups.text, 0.6)
           font.family: Style.font.family
           font.pixelSize: Style.font.displayLarge * 2
         }
@@ -354,7 +355,7 @@ Rectangle {
             textFormat: Text.PlainText
             width: Math.min(implicitWidth, parent.width - tag.width - Style.space(6))
             text: cardRoot.item ? Model.basename(cardRoot.item.path) : ""
-            color: Color.popups.text
+            color: Commons.Color.popups.text
             font.family: Style.font.family
             font.pixelSize: Style.font.body
             elide: Text.ElideMiddle
@@ -365,7 +366,7 @@ Rectangle {
             textFormat: Text.PlainText
             anchors.verticalCenter: parent.verticalCenter
             text: cardRoot.item ? view.tagFor(cardRoot.item) : ""
-            color: Color.accent
+            color: Commons.Color.accent
             font.family: Style.font.family
             font.pixelSize: Style.font.caption
           }
@@ -375,7 +376,7 @@ Rectangle {
           textFormat: Text.PlainText
           width: parent.width
           text: cardRoot.item ? Model.collapseTilde(Model.dirname(cardRoot.item.path), view.home) : ""
-          color: Util.alpha(Color.popups.text, 0.6)
+          color: Util.alpha(Commons.Color.popups.text, 0.6)
           font.family: Style.font.family
           font.pixelSize: Style.font.caption
           elide: Text.ElideMiddle
@@ -385,7 +386,7 @@ Rectangle {
           textFormat: Text.PlainText
           width: parent.width
           text: cardRoot.item ? Model.formatSize(cardRoot.item.size) + "   Modified " + Model.formatFullDate(cardRoot.item.mtime) : ""
-          color: Util.alpha(Color.popups.text, 0.6)
+          color: Util.alpha(Commons.Color.popups.text, 0.6)
           font.family: Style.font.family
           font.pixelSize: Style.font.caption
           elide: Text.ElideRight
@@ -434,9 +435,9 @@ Rectangle {
     anchors.centerIn: parent
     width: Math.max(Style.space(360), parent.width - Style.space(60))
     height: Math.max(Style.space(260), parent.height - Style.space(60))
-    color: Color.popups.background
+    color: Commons.Color.popups.background
     border.width: Math.max(1, Style.space(1))
-    border.color: Color.popups.border
+    border.color: Commons.Color.popups.border
     radius: Style.cornerRadius
 
     MouseArea { anchors.fill: parent }
@@ -461,7 +462,7 @@ Rectangle {
           objectName: "duplicatesTitle"
           width: parent.width
           text: view.title()
-          color: Color.popups.text
+          color: Commons.Color.popups.text
           font.family: Style.font.family
           font.pixelSize: Style.font.body
           elide: Text.ElideMiddle
@@ -472,7 +473,7 @@ Rectangle {
           objectName: "duplicatesSummary"
           width: parent.width
           text: view.subtitle()
-          color: view.error !== "" ? Color.urgent : Util.alpha(Color.popups.text, 0.6)
+          color: view.error !== "" ? Commons.Color.urgent : Util.alpha(Commons.Color.popups.text, 0.6)
           font.family: Style.font.family
           font.pixelSize: Style.font.caption
           elide: Text.ElideMiddle
@@ -538,7 +539,7 @@ Rectangle {
         visible: view.groups.length === 0
         horizontalAlignment: Text.AlignHCenter
         text: view.searching ? "Looking for files with the same contents" : view.subtitle()
-        color: view.error !== "" ? Color.urgent : Util.alpha(Color.popups.text, 0.6)
+        color: view.error !== "" ? Commons.Color.urgent : Util.alpha(Commons.Color.popups.text, 0.6)
         font.family: Style.font.family
         font.pixelSize: Style.font.body
         wrapMode: Text.Wrap
@@ -564,8 +565,8 @@ Rectangle {
           width: groupList.width - Style.space(8)
           height: Style.space(44)
           radius: Style.cornerRadius
-          color: index === view.groupIndex ? Util.alpha(Color.accent, 0.18)
-            : (groupHover.hovered ? Util.alpha(Color.foreground, 0.08) : "transparent")
+          color: index === view.groupIndex ? Util.alpha(Commons.Color.accent, 0.18)
+            : (groupHover.hovered ? Util.alpha(Commons.Color.foreground, 0.08) : "transparent")
 
           HoverHandler { id: groupHover }
 
@@ -580,7 +581,7 @@ Rectangle {
               textFormat: Text.PlainText
               width: parent.width
               text: Model.basename(modelData.items[0].path)
-              color: Color.popups.text
+              color: Commons.Color.popups.text
               font.family: Style.font.family
               font.pixelSize: Style.font.bodySmall
               elide: Text.ElideMiddle
@@ -590,7 +591,7 @@ Rectangle {
               textFormat: Text.PlainText
               width: parent.width
               text: modelData.items.length + " copies, " + Model.formatSize(modelData.size) + " each"
-              color: Util.alpha(Color.popups.text, 0.55)
+              color: Util.alpha(Commons.Color.popups.text, 0.55)
               font.family: Style.font.family
               font.pixelSize: Style.font.caption
             }
@@ -657,8 +658,8 @@ Rectangle {
             width: copyList.width - Style.space(8)
             height: Style.space(28)
             radius: Style.cornerRadius
-            color: index === view.rightIndex || index === 0 ? Util.alpha(Color.accent, index === 0 ? 0.08 : 0.18)
-              : (copyHover.hovered ? Util.alpha(Color.foreground, 0.08) : "transparent")
+            color: index === view.rightIndex || index === 0 ? Util.alpha(Commons.Color.accent, index === 0 ? 0.08 : 0.18)
+              : (copyHover.hovered ? Util.alpha(Commons.Color.foreground, 0.08) : "transparent")
 
             HoverHandler { id: copyHover }
 
@@ -671,7 +672,7 @@ Rectangle {
               anchors.verticalCenter: parent.verticalCenter
               text: (index === 0 ? "Left   " : (index === view.rightIndex ? "Right  " : "       "))
                 + Model.collapseTilde(modelData.path, view.home)
-              color: Color.popups.text
+              color: Commons.Color.popups.text
               font.family: Style.font.family
               font.pixelSize: Style.font.caption
               elide: Text.ElideMiddle
@@ -684,7 +685,7 @@ Rectangle {
               anchors.rightMargin: Style.space(8)
               anchors.verticalCenter: parent.verticalCenter
               text: Model.formatFullDate(modelData.mtime)
-              color: Util.alpha(Color.popups.text, 0.55)
+              color: Util.alpha(Commons.Color.popups.text, 0.55)
               font.family: Style.font.family
               font.pixelSize: Style.font.caption
             }
@@ -713,7 +714,7 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         text: view.items.length > 2 ? "Left and Right arrows show the other copies. Delete moves the right one to the trash."
           : (view.group ? "Delete moves the right copy to the trash." : "")
-        color: Util.alpha(Color.popups.text, 0.45)
+        color: Util.alpha(Commons.Color.popups.text, 0.45)
         font.family: Style.font.family
         font.pixelSize: Style.font.caption
       }
@@ -724,7 +725,7 @@ Rectangle {
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
         text: view.notice === "Stopped" ? "" : view.notice
-        color: view.noticeIsError ? Color.urgent : Util.alpha(Color.popups.text, 0.7)
+        color: view.noticeIsError ? Commons.Color.urgent : Util.alpha(Commons.Color.popups.text, 0.7)
         font.family: Style.font.family
         font.pixelSize: Style.font.caption
       }
@@ -733,7 +734,7 @@ Rectangle {
     Rectangle {
       anchors.fill: parent
       visible: view.keepCandidate !== null
-      color: Util.alpha(Color.popups.background, 0.75)
+      color: Util.alpha(Commons.Color.popups.background, 0.75)
       radius: Style.cornerRadius
 
       MouseArea { anchors.fill: parent }
@@ -743,9 +744,9 @@ Rectangle {
         anchors.centerIn: parent
         width: Math.min(parent.width - Style.space(40), Style.space(420))
         height: confirmColumn.implicitHeight + Style.space(28)
-        color: Color.popups.background
+        color: Commons.Color.popups.background
         border.width: Math.max(1, Style.space(1))
-        border.color: Color.popups.border
+        border.color: Commons.Color.popups.border
         radius: Style.cornerRadius
 
         Column {
@@ -763,7 +764,7 @@ Rectangle {
               ? "Keep " + Model.collapseTilde(view.keepCandidate.path, view.home) + " and move the "
                 + Model.formatCount(view.items.length - 1, "other copy", "other copies") + " to the trash?"
               : ""
-            color: Color.popups.text
+            color: Commons.Color.popups.text
             font.family: Style.font.family
             font.pixelSize: Style.font.bodySmall
             wrapMode: Text.Wrap

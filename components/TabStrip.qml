@@ -1,5 +1,6 @@
 import QtQuick 6.11
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "../Model.js" as Model
 import "../Icons.js" as Icons
@@ -19,7 +20,7 @@ Item {
 
   Rectangle {
     anchors.fill: parent
-    color: Util.alpha(Color.foreground, 0.02)
+    color: Util.alpha(Commons.Color.foreground, 0.02)
 
     Row {
       anchors.left: parent.left
@@ -38,8 +39,8 @@ Item {
           height: Style.space(22)
           radius: Style.cornerRadius
           color: index === strip.activeIndex
-            ? Util.alpha(Color.accent, 0.18)
-            : (tabHover.hovered ? Util.alpha(Color.foreground, 0.07) : "transparent")
+            ? Util.alpha(Commons.Color.accent, 0.18)
+            : (tabHover.hovered ? Util.alpha(Commons.Color.foreground, 0.07) : "transparent")
 
           HoverHandler { id: tabHover }
 
@@ -63,7 +64,7 @@ Item {
               anchors.verticalCenter: parent.verticalCenter
               width: parent.width - Style.space(28)
               text: Model.basename(modelData.path) || "/"
-              color: index === strip.activeIndex ? Color.foreground : Util.alpha(Color.foreground, 0.6)
+              color: index === strip.activeIndex ? Commons.Color.foreground : Util.alpha(Commons.Color.foreground, 0.6)
               font.family: Style.font.family
               font.pixelSize: Style.font.caption
               elide: Text.ElideMiddle
@@ -74,7 +75,7 @@ Item {
               anchors.verticalCenter: parent.verticalCenter
               visible: strip.tabs.length > 1 && (tabHover.hovered || index === strip.activeIndex)
               text: Icons.actionGlyph("close")
-              color: closeHover.hovered ? Color.urgent : Util.alpha(Color.foreground, 0.5)
+              color: closeHover.hovered ? Commons.Color.urgent : Util.alpha(Commons.Color.foreground, 0.5)
               font.family: Style.font.family
               font.pixelSize: Style.font.iconSmall
 
@@ -93,7 +94,7 @@ Item {
         width: Style.space(22)
         height: Style.space(22)
         radius: Style.cornerRadius
-        color: addHover.hovered ? Util.alpha(Color.foreground, 0.12) : "transparent"
+        color: addHover.hovered ? Util.alpha(Commons.Color.foreground, 0.12) : "transparent"
 
         HoverHandler { id: addHover }
 
@@ -101,7 +102,7 @@ Item {
           textFormat: Text.PlainText
           anchors.centerIn: parent
           text: Icons.actionGlyph("add")
-          color: addHover.hovered ? Color.accent : Util.alpha(Color.foreground, 0.6)
+          color: addHover.hovered ? Commons.Color.accent : Util.alpha(Commons.Color.foreground, 0.6)
           font.family: Style.font.family
           font.pixelSize: Style.font.iconSmall
         }

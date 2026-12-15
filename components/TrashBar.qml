@@ -1,5 +1,6 @@
 import QtQuick 6.11
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "../Model.js" as Model
 import "../Icons.js" as Icons
@@ -16,13 +17,13 @@ Rectangle {
   signal emptyRequested()
 
   height: Style.space(36)
-  color: Util.alpha(Color.foreground, 0.03)
+  color: Util.alpha(Commons.Color.foreground, 0.03)
 
   Rectangle {
     anchors.bottom: parent.bottom
     width: parent.width
     height: Math.max(1, Style.space(1))
-    color: Util.alpha(Color.foreground, 0.08)
+    color: Util.alpha(Commons.Color.foreground, 0.08)
   }
 
   Row {
@@ -38,7 +39,7 @@ Rectangle {
       textFormat: Text.PlainText
       anchors.verticalCenter: parent.verticalCenter
       text: Icons.placeGlyph(trashBar.recentPane ? "recent" : trashBar.full ? "trashfull" : "trash")
-      color: Util.alpha(Color.foreground, 0.6)
+      color: Util.alpha(Commons.Color.foreground, 0.6)
       font.family: Style.font.family
       font.pixelSize: Style.font.iconSmall
     }
@@ -47,7 +48,7 @@ Rectangle {
       textFormat: Text.PlainText
       anchors.verticalCenter: parent.verticalCenter
       text: trashBar.recentPane ? "Recent" : "Trash"
-      color: Color.foreground
+      color: Commons.Color.foreground
       font.family: Style.font.family
       font.pixelSize: Style.font.bodySmall
     }
@@ -62,7 +63,7 @@ Rectangle {
         var label = Model.formatCount(trashBar.count, "item", "items")
         return trashBar.bytes > 0 ? label + ", " + Model.formatSize(trashBar.bytes) : label
       }
-      color: Util.alpha(Color.foreground, 0.5)
+      color: Util.alpha(Commons.Color.foreground, 0.5)
       font.family: Style.font.family
       font.pixelSize: Style.font.caption
     }
@@ -97,7 +98,7 @@ Rectangle {
     bordered: true
     enabled: !!trashBar.recentPane || trashBar.full
     opacity: enabled ? 1 : 0.35
-    foreground: enabled && !trashBar.recentPane ? Color.urgent : Color.foreground
+    foreground: enabled && !trashBar.recentPane ? Commons.Color.urgent : Commons.Color.foreground
     tooltipText: trashBar.recentPane ? "Clear local file history without deleting files" : trashBar.full ? "Delete everything in the trash for good" : "The trash is already empty"
     onClicked: if (trashBar.recentPane) trashBar.forgetRequested(true); else trashBar.emptyRequested()
   }

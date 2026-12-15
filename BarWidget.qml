@@ -1,6 +1,7 @@
 import QtQuick 6.11
 import Quickshell
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "Model.js" as Model
 import "Icons.js" as Icons
@@ -40,9 +41,9 @@ BarWidget {
   }
 
   readonly property color glyphColor: {
-    if (trashMode && emptyArmed) return root.bar ? root.bar.urgent : Color.urgent
-    if (failed || helperDown) return root.bar ? root.bar.urgent : Color.urgent
-    if (busy) return Color.accent
+    if (trashMode && emptyArmed) return root.bar ? root.bar.urgent : Commons.Color.urgent
+    if (failed || helperDown) return root.bar ? root.bar.urgent : Commons.Color.urgent
+    if (busy) return Commons.Color.accent
     return button.foreground
   }
 

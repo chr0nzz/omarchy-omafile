@@ -2,6 +2,7 @@ import QtQuick 6.11
 import QtQuick.Controls
 import Quickshell
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "Model.js" as Model
 import "Icons.js" as Icons
@@ -162,7 +163,7 @@ Panel {
           textFormat: Text.PlainText
           anchors.verticalCenter: parent.verticalCenter
           text: Icons.actionGlyph("app")
-          color: Color.accent
+          color: Commons.Color.accent
           font.family: Style.font.family
           font.pixelSize: Style.font.icon
         }
@@ -172,7 +173,7 @@ Panel {
           anchors.verticalCenter: parent.verticalCenter
           width: parent.width - Style.space(30)
           text: "Omafile"
-          color: Color.popups.text
+          color: Commons.Color.popups.text
           font.family: Style.font.family
           font.pixelSize: Style.font.subtitle
         }
@@ -251,14 +252,14 @@ Panel {
                 width: parent.width - Style.space(80)
                 height: Style.space(3)
                 radius: height / 2
-                color: Util.alpha(Color.popups.text, 0.15)
+                color: Util.alpha(Commons.Color.popups.text, 0.15)
 
                 Rectangle {
                   width: parent.width * (modelData.total > 0
                     ? Math.max(0, Math.min(1, 1 - modelData.free / modelData.total)) : 0)
                   height: parent.height
                   radius: parent.radius
-                  color: Color.accent
+                  color: Commons.Color.accent
                 }
               }
 
@@ -266,7 +267,7 @@ Panel {
                 textFormat: Text.PlainText
                 anchors.verticalCenter: parent.verticalCenter
                 text: Model.formatSize(modelData.free) + " free"
-                color: Util.alpha(Color.popups.text, 0.45)
+                color: Util.alpha(Commons.Color.popups.text, 0.45)
                 font.family: Style.font.family
                 font.pixelSize: Style.font.caption
               }
@@ -301,7 +302,7 @@ Panel {
               anchors.verticalCenter: parent.verticalCenter
               width: parent.width - Style.space(30)
               text: transferRow.item.label
-              color: Color.popups.text
+              color: Commons.Color.popups.text
               font.family: Style.font.family
               font.pixelSize: Style.font.bodySmall
               elide: Text.ElideMiddle
@@ -312,7 +313,7 @@ Panel {
               anchors.verticalCenter: parent.verticalCenter
               visible: transferRow.item.state === "running" || transferRow.item.state === "paused"
               text: Icons.actionGlyph("cancel")
-              color: transferCancelHover.hovered ? Color.urgent : Util.alpha(Color.popups.text, 0.5)
+              color: transferCancelHover.hovered ? Commons.Color.urgent : Util.alpha(Commons.Color.popups.text, 0.5)
               font.family: Style.font.family
               font.pixelSize: Style.font.iconSmall
 
@@ -331,14 +332,14 @@ Panel {
             width: parent.width
             height: Style.space(3)
             radius: height / 2
-            color: Util.alpha(Color.popups.text, 0.15)
+            color: Util.alpha(Commons.Color.popups.text, 0.15)
 
             Rectangle {
               width: parent.width * (transferRow.item.total > 0
                 ? Math.max(0, Math.min(1, transferRow.item.bytes / transferRow.item.total)) : 0)
               height: parent.height
               radius: parent.radius
-              color: transferRow.item.state === "failed" ? Color.urgent : Color.accent
+              color: transferRow.item.state === "failed" ? Commons.Color.urgent : Commons.Color.accent
             }
           }
         }
@@ -355,7 +356,7 @@ Panel {
         trailing: root.service && root.service.trashCount > 0 && !root.confirmEmpty
           ? String(root.service.trashCount) : ""
         glyph: Icons.placeGlyph("trash")
-        foreground: root.confirmEmpty ? Color.urgent : Color.popups.text
+        foreground: root.confirmEmpty ? Commons.Color.urgent : Commons.Color.popups.text
         enabled: root.service !== null && root.service.trashCount > 0
         onClicked: {
           if (!root.service) return
@@ -376,7 +377,7 @@ Panel {
           textFormat: Text.PlainText
           anchors.verticalCenter: parent.verticalCenter
           text: Icons.placeGlyph("drive")
-          color: Util.alpha(Color.popups.text, 0.5)
+          color: Util.alpha(Commons.Color.popups.text, 0.5)
           font.family: Style.font.family
           font.pixelSize: Style.font.iconSmall
         }
@@ -385,7 +386,7 @@ Panel {
           textFormat: Text.PlainText
           anchors.verticalCenter: parent.verticalCenter
           text: Model.formatSize(root.freeBytes) + " free of " + Model.formatSize(root.totalBytes)
-          color: Util.alpha(Color.popups.text, 0.5)
+          color: Util.alpha(Commons.Color.popups.text, 0.5)
           font.family: Style.font.family
           font.pixelSize: Style.font.caption
         }

@@ -1,6 +1,7 @@
 import QtQuick 6.11
 import Quickshell
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "../Model.js" as Model
 import "../Icons.js" as Icons
@@ -22,8 +23,8 @@ Column {
   signal applied(string path, var settled)
 
   readonly property real labelWidth: Style.space(100)
-  readonly property color fg: Color.popups.text
-  readonly property color dim: Util.alpha(Color.popups.text, 0.55)
+  readonly property color fg: Commons.Color.popups.text
+  readonly property color dim: Util.alpha(Commons.Color.popups.text, 0.55)
   readonly property bool isLink: info ? (Number(info.mode) & 61440) === 40960 : false
   readonly property bool isRoot: identity ? identity.root === true : false
   readonly property bool isOwner: info && identity ? info.uid === identity.uid : false
@@ -455,7 +456,7 @@ Column {
         verticalAlignment: Text.AlignVCenter
         horizontalAlignment: Text.AlignHCenter
         text: panel.entry ? Icons.glyphFor(panel.entry) : ""
-        color: panel.entry && panel.entry.isDir ? Color.accent : Util.alpha(panel.fg, 0.8)
+        color: panel.entry && panel.entry.isDir ? Commons.Color.accent : Util.alpha(panel.fg, 0.8)
         font.family: Style.font.family
         font.pixelSize: Style.font.display
       }
@@ -627,7 +628,7 @@ Column {
           - Style.space(20)
         anchors.verticalCenter: parent.verticalCenter
         text: panel.editOwner !== "" ? panel.editOwner : (panel.info ? String(panel.info.owner || "") : "")
-        color: panel.ownerDirty ? Color.accent : panel.fg
+        color: panel.ownerDirty ? Commons.Color.accent : panel.fg
         font.family: Style.font.family
         font.pixelSize: Style.font.bodySmall
         elide: Text.ElideRight
@@ -695,7 +696,7 @@ Column {
           - Style.space(20)
         anchors.verticalCenter: parent.verticalCenter
         text: panel.editGroup !== "" ? panel.editGroup : (panel.info ? String(panel.info.group || "") : "")
-        color: panel.groupDirty ? Color.accent : panel.fg
+        color: panel.groupDirty ? Commons.Color.accent : panel.fg
         font.family: Style.font.family
         font.pixelSize: Style.font.bodySmall
         elide: Text.ElideRight
@@ -759,7 +760,7 @@ Column {
       visible: panel.specialBits !== 0 && (panel.ownerDirty || panel.groupDirty)
       textFormat: Text.PlainText
       text: "Handing this item to another account or group clears its setuid and setgid bits."
-      color: Color.urgent
+      color: Commons.Color.urgent
       font.family: Style.font.family
       font.pixelSize: Style.font.bodySmall
       wrapMode: Text.WordWrap
@@ -834,17 +835,17 @@ Column {
                 width: Style.space(18)
                 height: Style.space(18)
                 radius: Math.min(Style.cornerRadius, Style.space(5))
-                color: cell.on ? Color.accent : "transparent"
+                color: cell.on ? Commons.Color.accent : "transparent"
                 opacity: panel.canChmod ? 1 : 0.5
                 border.width: Math.max(1, Style.space(1))
-                border.color: cell.changed ? Color.accent : Util.alpha(panel.fg, 0.4)
+                border.color: cell.changed ? Commons.Color.accent : Util.alpha(panel.fg, 0.4)
 
                 Text {
                   textFormat: Text.PlainText
                   anchors.centerIn: parent
                   visible: cell.on
                   text: "✓"
-                  color: Color.popups.background
+                  color: Commons.Color.popups.background
                   font.family: Style.font.family
                   font.pixelSize: Style.font.bodySmall
                   font.bold: true
@@ -919,17 +920,17 @@ Column {
               width: Style.space(18)
               height: Style.space(18)
               radius: Math.min(Style.cornerRadius, Style.space(5))
-              color: specialCell.on ? Color.accent : "transparent"
+              color: specialCell.on ? Commons.Color.accent : "transparent"
               opacity: panel.canChmod ? 1 : 0.5
               border.width: Math.max(1, Style.space(1))
-              border.color: specialCell.changed ? Color.accent : Util.alpha(panel.fg, 0.4)
+              border.color: specialCell.changed ? Commons.Color.accent : Util.alpha(panel.fg, 0.4)
 
               Text {
                 textFormat: Text.PlainText
                 anchors.centerIn: parent
                 visible: specialCell.on
                 text: "\u2713"
-                color: Color.popups.background
+                color: Commons.Color.popups.background
                 font.family: Style.font.family
                 font.pixelSize: Style.font.bodySmall
                 font.bold: true
@@ -966,7 +967,7 @@ Column {
         width: parent.width - panel.labelWidth - Style.space(10)
         text: panel.modeDigits + "   "
           + Model.formatMode(((panel.info ? Number(panel.info.mode) : 0) & ~511) | panel.editBits)
-        color: panel.modeDirty ? Color.accent : panel.fg
+        color: panel.modeDirty ? Commons.Color.accent : panel.fg
         font.family: Style.font.family
         font.pixelSize: Style.font.bodySmall
       }
@@ -1089,7 +1090,7 @@ Column {
       width: parent.width
       visible: panel.pathGuarded
       text: "a folder in this path can be changed by others"
-      color: Color.urgent
+      color: Commons.Color.urgent
       font.family: Style.font.family
       font.pixelSize: Style.font.bodySmall
       wrapMode: Text.Wrap
@@ -1101,7 +1102,7 @@ Column {
       width: parent.width
       visible: panel.pathGuarded
       text: panel.guardFolder
-      color: Color.urgent
+      color: Commons.Color.urgent
       font.family: Style.font.family
       font.pixelSize: Style.font.caption
       elide: Text.ElideMiddle
@@ -1113,7 +1114,7 @@ Column {
       width: parent.width
       visible: panel.errorText !== ""
       text: panel.errorText
-      color: Color.urgent
+      color: Commons.Color.urgent
       font.family: Style.font.family
       font.pixelSize: Style.font.bodySmall
       wrapMode: Text.Wrap
@@ -1141,7 +1142,7 @@ Column {
         enabled: !panel.busy
         opacity: enabled ? 1 : 0.4
         bordered: true
-        foreground: Color.urgent
+        foreground: Commons.Color.urgent
         onClicked: panel.cancelConfirm()
       }
 
@@ -1203,7 +1204,7 @@ Column {
       width: parent.width
       visible: panel.errorText !== ""
       text: panel.errorText
-      color: Color.urgent
+      color: Commons.Color.urgent
       font.family: Style.font.family
       font.pixelSize: Style.font.bodySmall
       wrapMode: Text.Wrap

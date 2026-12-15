@@ -2,6 +2,7 @@ import QtQuick 6.11
 import QtQuick.Controls
 import Quickshell
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "../Model.js" as Model
 import "../Icons.js" as Icons
@@ -469,7 +470,7 @@ Item {
 
   Rectangle {
     anchors.fill: parent
-    color: Util.alpha(Color.foreground, 0.03)
+    color: Util.alpha(Commons.Color.foreground, 0.03)
 
     Flickable {
       anchors.fill: parent
@@ -514,7 +515,7 @@ Item {
               leftPadding: Style.space(12)
               topPadding: Style.space(8)
               bottomPadding: Style.space(3)
-              color: headerDrop.containsDrag || sectionColumn.dragging ? Color.accent : Util.alpha(Color.foreground, 0.4)
+              color: headerDrop.containsDrag || sectionColumn.dragging ? Commons.Color.accent : Util.alpha(Commons.Color.foreground, 0.4)
               font.family: Style.font.family
               font.pixelSize: Style.font.caption
 
@@ -586,12 +587,12 @@ Item {
                     NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
                   }
                 }
-                color: placeDrop.containsDrag || dragging ? Util.alpha(Color.accent, 0.3)
+                color: placeDrop.containsDrag || dragging ? Util.alpha(Commons.Color.accent, 0.3)
                   : sidebar.currentPath === modelData.path
-                  ? Util.alpha(Color.accent, 0.18)
-                  : (placeHover.hovered ? Util.alpha(Color.foreground, 0.08) : "transparent")
+                  ? Util.alpha(Commons.Color.accent, 0.18)
+                  : (placeHover.hovered ? Util.alpha(Commons.Color.foreground, 0.08) : "transparent")
                 border.width: cursored ? Math.max(1, Style.space(1)) : 0
-                border.color: Util.alpha(Color.accent, 0.9)
+                border.color: Util.alpha(Commons.Color.accent, 0.9)
 
                 HoverHandler { id: placeHover }
 
@@ -676,8 +677,8 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     text: Icons.placeGlyph(modelData.key)
                     color: sidebar.currentPath === modelData.path && modelData.path !== ""
-                      ? Color.accent
-                      : Util.alpha(Color.foreground, modelData.connected === false || modelData.unmounted === true ? 0.3 : 0.6)
+                      ? Commons.Color.accent
+                      : Util.alpha(Commons.Color.foreground, modelData.connected === false || modelData.unmounted === true ? 0.3 : 0.6)
                     font.family: Style.font.family
                     font.pixelSize: Style.font.iconSmall
                   }
@@ -691,9 +692,9 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     text: modelData.label
                     color: modelData.dropBookmark === true || modelData.connected === false || modelData.unmounted === true
-                      ? Util.alpha(Color.foreground, 0.5)
+                      ? Util.alpha(Commons.Color.foreground, 0.5)
                       : (sidebar.currentPath === modelData.path
-                        ? Color.foreground : Util.alpha(Color.foreground, 0.75))
+                        ? Commons.Color.foreground : Util.alpha(Commons.Color.foreground, 0.75))
                     font.family: Style.font.family
                     font.pixelSize: Style.font.bodySmall
                     font.italic: modelData.dropBookmark === true
@@ -712,7 +713,7 @@ Item {
                       anchors.verticalCenter: parent.verticalCenter
                       visible: modelData.bookmark === true
                       text: Icons.actionGlyph("close")
-                      color: unpinHover.hovered ? Color.urgent : Util.alpha(Color.foreground, 0.35)
+                      color: unpinHover.hovered ? Commons.Color.urgent : Util.alpha(Commons.Color.foreground, 0.35)
                       font.family: Style.font.family
                       font.pixelSize: Style.font.iconSmall
 
@@ -730,7 +731,7 @@ Item {
                       anchors.verticalCenter: parent.verticalCenter
                       visible: !!modelData.hideKey && placeHover.hovered
                       text: Icons.actionGlyph("hidden")
-                      color: hideHover.hovered ? Color.urgent : Util.alpha(Color.foreground, 0.35)
+                      color: hideHover.hovered ? Commons.Color.urgent : Util.alpha(Commons.Color.foreground, 0.35)
                       font.family: Style.font.family
                       font.pixelSize: Style.font.iconSmall
 
@@ -748,7 +749,7 @@ Item {
                       anchors.verticalCenter: parent.verticalCenter
                       visible: modelData.locked === true
                       text: Icons.actionGlyph("lock")
-                      color: Util.alpha(Color.foreground, 0.45)
+                      color: Util.alpha(Commons.Color.foreground, 0.45)
                       font.family: Style.font.family
                       font.pixelSize: Style.font.iconSmall
                     }
@@ -758,7 +759,7 @@ Item {
                       anchors.verticalCenter: parent.verticalCenter
                       visible: (modelData.removable === true && modelData.unmounted !== true) || modelData.mounted === true
                       text: Icons.actionGlyph("eject")
-                      color: ejectHover.hovered ? Color.accent : Util.alpha(Color.foreground, 0.45)
+                      color: ejectHover.hovered ? Commons.Color.accent : Util.alpha(Commons.Color.foreground, 0.45)
                       font.family: Style.font.family
                       font.pixelSize: Style.font.iconSmall
 
@@ -792,10 +793,10 @@ Item {
           x: Style.space(4)
           height: Style.space(24)
           radius: Style.cornerRadius
-          color: trashDrop.containsDrag ? Util.alpha(Color.urgent, 0.25)
-            : (trashHover.hovered ? Util.alpha(Color.foreground, 0.08) : "transparent")
+          color: trashDrop.containsDrag ? Util.alpha(Commons.Color.urgent, 0.25)
+            : (trashHover.hovered ? Util.alpha(Commons.Color.foreground, 0.08) : "transparent")
           border.width: cursored ? Math.max(1, Style.space(1)) : 0
-          border.color: Util.alpha(Color.accent, 0.9)
+          border.color: Util.alpha(Commons.Color.accent, 0.9)
 
           HoverHandler { id: trashHover }
 
@@ -821,7 +822,7 @@ Item {
               textFormat: Text.PlainText
               anchors.verticalCenter: parent.verticalCenter
               text: Icons.placeGlyph("trash")
-              color: Util.alpha(Color.foreground, 0.6)
+              color: Util.alpha(Commons.Color.foreground, 0.6)
               font.family: Style.font.family
               font.pixelSize: Style.font.iconSmall
             }
@@ -830,7 +831,7 @@ Item {
               textFormat: Text.PlainText
               anchors.verticalCenter: parent.verticalCenter
               text: "Trash"
-              color: Util.alpha(Color.foreground, 0.75)
+              color: Util.alpha(Commons.Color.foreground, 0.75)
               font.family: Style.font.family
               font.pixelSize: Style.font.bodySmall
             }
@@ -843,7 +844,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             visible: sidebar.service !== null && sidebar.service.trashCount > 0
             text: sidebar.service ? String(sidebar.service.trashCount) : ""
-            color: Util.alpha(Color.foreground, 0.45)
+            color: Util.alpha(Commons.Color.foreground, 0.45)
             font.family: Style.font.family
             font.pixelSize: Style.font.caption
           }
