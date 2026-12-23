@@ -27,6 +27,7 @@ TestCase {
   function activePane() { return test }
   function boolSetting(key, fallback) { return key === "lnkrEnabled" ? enabledSetting : fallback }
   function textSetting(key, fallback) { return key === "lnkrMakeBase" ? "example.org/make" : (key === "lnkrLinkBase" ? "example.org" : fallback) }
+  function numberSetting(key, fallback) { return key === "lnkrMemoryMB" ? 1024 : fallback }
   function closeMenu() {}
   function request(data, handlers) { payload = data; reply = handlers; return 41 }
   property string launcherError: ""
@@ -53,7 +54,7 @@ TestCase {
     enabledSetting = true
     tool.launch(0, false)
     compare(payload, {op: "linkoder", mode: "rich", path: menuEntry.path, fragment: false,
-                      variant: "v3", linkBase: "example.org", makeBase: "example.org/make"})
+                      variant: "v3", linkBase: "example.org", makeBase: "example.org/make", memoryMB: 1024})
     reply.onDone({id: 41, url: "https://example.org/#m:+&#"})
     compare(opened, ["https://example.org/#m:+&#"])
     tool.launch(1, true)

@@ -22,7 +22,8 @@ QtObject {
     browser.statusText = "Encoding " + name
     const id = service.request({ op: "linkoder", path: entry.path, mode: modes[index], fragment: !!fragment,
       variant: ["v1", "v2", "v3", "v4"].includes(version) ? version : "v3", linkBase: browser.textSetting("lnkrLinkBase", ""),
-      makeBase: browser.textSetting("lnkrMakeBase", "") }, {
+      makeBase: browser.textSetting("lnkrMakeBase", ""),
+      memoryMB: browser.numberSetting("lnkrMemoryMB", 512) }, {
       onDone: m => {
         if (!jobs[m.id]) return
         delete jobs[m.id]
