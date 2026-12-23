@@ -14,7 +14,6 @@ from urllib.parse import urlsplit
 WORKER = Path(__file__).resolve().parent / "linkoding" / "worker.cjs"
 SLOTS = threading.BoundedSemaphore(2)
 CAP = 1_000_000
-SOURCE_CAP = 4_000_000
 LIMIT = 15
 CPU_LIMIT = 60
 DEFAULT_MEMORY_MB = 512
@@ -162,8 +161,6 @@ def encode(req, env, runtime, fd, event):
         raise ValueError("Select a Linkoder mode and version")
     link = base(req.get("linkBase"))
     make = base(req.get("makeBase"))
-    if os.fstat(fd).st_size > SOURCE_CAP:
-        raise ValueError("Linkoder only links files up to 4 MB")
     memory = memory_boundary(req)
     def attempt(flags):
         check_cancelled(event)

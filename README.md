@@ -158,7 +158,6 @@ Both URLs take `https://`, or `http://` only for `localhost`, `127.0.0.0/8` and 
 
 | Limit | What happens |
 | --- | --- |
-| Files over 4 MB | Refused before encoding |
 | 15 seconds per encoding run | The run is stopped. A v1 to v3 link is encoded again with v4 and the status bar says so. With v4 it fails with "Encoding took longer than 15 seconds" |
 | Links over 1,000,000 bytes | Encoded again as v3 base64, or as a Make share link for files that are not images, videos, PDFs or audio, and the status bar says so. Still too long, it fails with "Encoded link exceeds 1,000,000 bytes" |
 | Links over 120,000 bytes | Copied in full instead of opened, and the status bar says so. Linux limits one program argument to 131,072 bytes |

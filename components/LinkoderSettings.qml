@@ -67,7 +67,7 @@ Column {
     text: "Encodes one file into a URL on this machine and opens it with the app above. The page at the Link or Make URL receives the file's content, and the link stays in browser history. Do not use it for private files."
       + "\n\nlink renders Markdown and HTML and runs JavaScript. safe shows the text without rendering or running it. make opens a Make share link. Image, video, PDF and audio links load the file from the Make URL."
       + "\n\nBoth URLs are empty by default and take https, or http only for localhost. Nothing checks what a viewer serves."
-      + "\n\nFiles over 4 MB are refused. A run over 15 seconds is retried with v4. Links over 120,000 bytes are copied instead of opened. Links over 1,000,000 bytes are retried as base64, then fail."
+      + "\n\nA run over 15 seconds is retried with v4. Links over 120,000 bytes are copied instead of opened. Links over 1,000,000 bytes are retried as base64, then fail."
       + "\n\nShift copies only the fragment. From the keyboard, Left or Right picks a mode and Enter opens it. The first Enter only picks safe."
       + "\n\nNeeds Bun or Node.js. Omafile and the encoder are MIT."
       + "\n\nSource: github.com/CommanderTurtle/linkoder"
