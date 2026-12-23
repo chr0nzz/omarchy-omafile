@@ -43,6 +43,7 @@
       "lnkrLauncherCommand": "",
       "lnkrLinkBase": "",
       "lnkrMakeBase": "",
+      "lnkrMemoryMB": 512,
       "dropAction": "auto",
       "viewScale": 1,
       "terminal": "",
@@ -162,6 +163,12 @@
         "type": "string",
         "label": "Make viewer URL",
         "defaultValue": ""
+      },
+      {
+        "key": "lnkrMemoryMB",
+        "type": "number",
+        "label": "Linkoder memory boundary in MB, 0 for unbounded",
+        "defaultValue": 512
       },
       {
         "key": "editorAutoSave",

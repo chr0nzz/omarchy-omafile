@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import resource
 import shutil
 import signal
 import subprocess
@@ -166,7 +167,7 @@ class Linkoding(unittest.TestCase):
                 cpu = next(line for line in limits.read_text().splitlines() if line.startswith("Max cpu time"))
                 self.assertEqual(cpu.split()[3:5], [str(link.CPU_LIMIT)] * 2)
                 data = next(line for line in limits.read_text().splitlines() if line.startswith("Max data size"))
-                self.assertEqual(data.split()[3:5], [str(512 << 20)] * 2, "the worker has a hard memory budget")
+                self.assertEqual(data.split()[3:5], [str(512 << 20)] * 2, "an encode with no boundary asked for gets the shipped one")
                 helper.kill()
                 helper.wait(5)
                 deadline = time.monotonic() + 5
@@ -188,23 +189,61 @@ class Linkoding(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "^This file needs more than the 512 MB of memory Linkoder may use$"):
                     link.encode(self.request(directory), {"PATH": os.defpath}, runtime, opened.fileno(), threading.Event())
 
-    def test_files_over_the_cap_never_reach_the_worker(self):
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux process control required")
+    def test_an_unbounded_encode_leaves_the_worker_memory_limit_alone(self):
+        with tempfile.TemporaryDirectory() as directory:
+            limits = Path(directory) / "limits"
+            runtime = self.fake_runtime(directory, 'cat /proc/self/limits > "%s"\nprintf "#abc"\n' % limits)
+            source = Path(directory) / "notes.md"
+            source.write_text("# Notes")
+            inherited = [str(value) if value != resource.RLIM_INFINITY else "unlimited"
+                         for value in resource.getrlimit(resource.RLIMIT_DATA)]
+            with source.open("rb") as opened:
+                code, _, _ = link.encode(dict(self.request(directory), memoryMB=0), {"PATH": os.defpath}, runtime,
+                                         opened.fileno(), threading.Event())
+            self.assertEqual(code, "#abc")
+            lines = limits.read_text().splitlines()
+            data = next(line for line in lines if line.startswith("Max data size"))
+            self.assertEqual(data.split()[3:5], inherited, "unbounded sets no memory boundary and keeps the inherited one")
+            cpu = next(line for line in lines if line.startswith("Max cpu time"))
+            self.assertEqual(cpu.split()[3:5], [str(link.CPU_LIMIT)] * 2, "the CPU limit still applies")
+
+    def test_the_message_names_the_boundary_that_was_asked_for(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = self.fake_runtime(directory, 'echo "FATAL ERROR: JavaScript heap out of memory" >&2\nexit 134\n')
+            source = Path(directory) / "notes.md"
+            source.write_text("# Notes")
+            for value, named in [(2048, "2048 MB"), ("1024.0", "1024 MB"), (9_000_000, "1048576 MB")]:
+                with source.open("rb") as opened:
+                    with self.assertRaisesRegex(RuntimeError,
+                                                "^This file needs more than the %s of memory Linkoder may use$" % named):
+                        link.encode(dict(self.request(directory), memoryMB=value), {"PATH": os.defpath}, runtime,
+                                    opened.fileno(), threading.Event())
+
+    def test_an_unbounded_encode_repeats_the_encoder_instead_of_naming_a_boundary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = self.fake_runtime(directory, 'echo "FATAL ERROR: Reached heap limit Allocation failed - '
+                                                   'JavaScript heap out of memory" >&2\nexit 134\n')
+            source = Path(directory) / "notes.md"
+            source.write_text("# Notes")
+            with source.open("rb") as opened:
+                with self.assertRaisesRegex(RuntimeError, "^FATAL ERROR: Reached heap limit Allocation failed - "
+                                                          "JavaScript heap out of memory$"):
+                    link.encode(dict(self.request(directory), memoryMB=0), {"PATH": os.defpath}, runtime,
+                                opened.fileno(), threading.Event())
+
+    def test_a_large_file_still_reaches_the_worker(self):
         with tempfile.TemporaryDirectory() as directory:
             ran = Path(directory) / "ran"
             runtime = self.fake_runtime(directory, 'touch "%s"\nprintf "#abc"\n' % ran)
-            source = Path(directory) / "notes.md"
+            source = Path(directory) / "notes.json"
             source.write_bytes(b"")
-            os.truncate(source, link.SOURCE_CAP + 1)
+            os.truncate(source, 20 << 20)
             with source.open("rb") as opened:
-                with self.assertRaisesRegex(ValueError, "4 MB"):
-                    link.encode(self.request(directory), {"PATH": os.defpath}, runtime, opened.fileno(), threading.Event())
-            self.assertFalse(ran.exists())
-            os.truncate(source, link.SOURCE_CAP)
-            with source.open("rb") as opened:
-                code, url, note = link.encode(self.request(directory), {"PATH": os.defpath}, runtime, opened.fileno(),
-                                              threading.Event())
+                code, url, note = link.encode(self.request(directory, "notes.json"), {"PATH": os.defpath}, runtime,
+                                              opened.fileno(), threading.Event())
             self.assertEqual((code, url, note), ("#abc", "https://example.com/ln/#abc", ""))
-            self.assertTrue(ran.exists())
+            self.assertTrue(ran.exists(), "the link budget and the timer decide, not the file size")
 
     def test_runtime_prefers_trusted_programs(self):
         self.assertEqual(link.trusted_runtime(lambda name: "/usr/bin/" + name), "/usr/bin/bun")
@@ -243,7 +282,7 @@ class Linkoding(unittest.TestCase):
             source = root / "notes.md"
             source.write_text("# Notes")
             with source.open("rb") as opened:
-                code, url, note = link.encode(dict(self.request(root), mode="make"), {"PATH": "/usr/bin:/bin"},
+                code, url, note = link.encode(dict(self.request(root), mode="make", memoryMB=0), {"PATH": "/usr/bin:/bin"},
                                               runtime, opened.fileno(), threading.Event())
             self.assertTrue(code.startswith("#share:"))
 
@@ -278,7 +317,8 @@ class Linkoding(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "notes.md"
             source.write_bytes(b"# Original")
-            req = dict(path=str(source), mode="make", variant="v3", linkBase="example.com/ln/", makeBase="example.com/mk/")
+            req = dict(path=str(source), mode="make", variant="v3", linkBase="example.com/ln/", makeBase="example.com/mk/",
+                       memoryMB=0)
             env = {"PATH": os.defpath}
             with source.open("rb") as opened:
                 source.rename(source.with_suffix(".old"))
