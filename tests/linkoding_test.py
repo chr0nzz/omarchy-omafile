@@ -232,7 +232,7 @@ class Linkoding(unittest.TestCase):
                     link.encode(dict(self.request(directory), memoryMB=0), {"PATH": os.defpath}, runtime,
                                 opened.fileno(), threading.Event())
 
-    def test_a_file_far_over_four_megabytes_still_reaches_the_worker(self):
+    def test_a_large_file_still_reaches_the_worker(self):
         with tempfile.TemporaryDirectory() as directory:
             ran = Path(directory) / "ran"
             runtime = self.fake_runtime(directory, 'touch "%s"\nprintf "#abc"\n' % ran)

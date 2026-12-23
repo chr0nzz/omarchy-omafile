@@ -122,7 +122,8 @@ Column {
         + (memory.shown === memory.unboundedStop
             ? "Unbounded puts no boundary on the encoder: a file that needs more memory is given more, and one that needs "
               + "more than this machine has fails with the encoder's own message. A crafted file can then use all of it."
-            : "The encoder stops with a message when a file needs more than this. The stops run from 128 MB to 8192 MB, "
+            : "The encoder stops with a message when a file needs more than this, and nothing else stops a large file "
+              + "before it is encoded, so a bigger one wants a bigger boundary. The stops run from 128 MB to 8192 MB, "
               + "then Unbounded. 512 MB is the default.")
     }
     PanelSlider {
@@ -137,7 +138,6 @@ Column {
       onReleased: function (v) { memory.apply(v) }
     }
     Button {
-      visible: memory.shown !== memory.defaultStop
       bordered: true
       text: "Reset to 512 MB"
       onClicked: memory.apply(memory.defaultStop)
