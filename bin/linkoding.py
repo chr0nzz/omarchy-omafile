@@ -17,7 +17,7 @@ CAP = 1_000_000
 SOURCE_CAP = 4_000_000
 LIMIT = 15
 CPU_LIMIT = 60
-MEMORY_LIMIT = 512 << 20
+MEMORY_LIMIT = 1024 << 20
 MEMORY_SIGNS = ("out of memory", "MemoryExhaustion", "Check failed: (result.ptr) != nullptr", "Allocation failed",
                 "Array buffer allocation failed", "Cannot allocate memory")
 OVERSIZE = "!oversize"
@@ -177,7 +177,7 @@ def encode(req, env, runtime, fd, event):
             if proc.returncode:
                 text = err.decode("utf-8", "replace")
                 if any(sign in text for sign in MEMORY_SIGNS):
-                    raise RuntimeError("This file needs more than the 512 MB of memory Linkoder may use")
+                    raise RuntimeError("This file needs more than the %d MB of memory Linkoder may use" % (MEMORY_LIMIT >> 20))
                 raise RuntimeError(text.strip()[:1000] or "Encoder failed")
             return output.decode("utf-8").rstrip("\n")
     deadline = time.monotonic() + LIMIT

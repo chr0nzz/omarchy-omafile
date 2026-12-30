@@ -166,7 +166,7 @@ class Linkoding(unittest.TestCase):
                 cpu = next(line for line in limits.read_text().splitlines() if line.startswith("Max cpu time"))
                 self.assertEqual(cpu.split()[3:5], [str(link.CPU_LIMIT)] * 2)
                 data = next(line for line in limits.read_text().splitlines() if line.startswith("Max data size"))
-                self.assertEqual(data.split()[3:5], [str(512 << 20)] * 2, "the worker has a hard memory budget")
+                self.assertEqual(data.split()[3:5], [str(1024 << 20)] * 2, "the worker has a hard memory budget")
                 helper.kill()
                 helper.wait(5)
                 deadline = time.monotonic() + 5
@@ -185,7 +185,7 @@ class Linkoding(unittest.TestCase):
             source = Path(directory) / "notes.md"
             source.write_text("# Notes")
             with source.open("rb") as opened:
-                with self.assertRaisesRegex(RuntimeError, "^This file needs more than the 512 MB of memory Linkoder may use$"):
+                with self.assertRaisesRegex(RuntimeError, "^This file needs more than the 1024 MB of memory Linkoder may use$"):
                     link.encode(self.request(directory), {"PATH": os.defpath}, runtime, opened.fileno(), threading.Event())
 
     def test_files_over_the_cap_never_reach_the_worker(self):
@@ -263,6 +263,21 @@ class Linkoding(unittest.TestCase):
                                       check=True, timeout=15).stdout for runtime in runtimes]
             self.assertTrue(outputs[0].startswith(b"#m:"))
             self.assertTrue(all(result == outputs[0] for result in outputs))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux process control required")
+    def test_a_small_file_fits_the_memory_budget_on_every_runtime(self):
+        runtimes = [runtime for stem in ("bun", "node") if (runtime := shutil.which(stem))]
+        if not runtimes:
+            self.skipTest("Bun or Node.js required")
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "notes.md"
+            source.write_text("# Notes")
+            for runtime in runtimes:
+                with self.subTest(runtime=runtime), source.open("rb") as opened:
+                    code, _, note = link.encode(self.request(directory), {"PATH": os.defpath}, runtime, opened.fileno(),
+                                                threading.Event())
+                    self.assertTrue(code.startswith("#"))
+                    self.assertEqual(note, "")
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux file descriptors required")
     def test_worker_reads_selected_inode_and_keeps_original_display_name(self):
