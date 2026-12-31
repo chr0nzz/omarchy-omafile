@@ -5404,6 +5404,14 @@ Item {
     return v === undefined || v === null ? fallback : String(v)
   }
 
+  function numberSetting(key, fallback) {
+    if (!service) return fallback
+    var v = service.settingNow(key, undefined)
+    if (v === undefined || v === null || v === "") return fallback
+    var n = Number(v)
+    return isFinite(n) ? n : fallback
+  }
+
   function applySettingNow(key, value) {
     if (!service) return
     service.updateSetting(key, value)

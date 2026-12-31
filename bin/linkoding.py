@@ -14,12 +14,12 @@ from urllib.parse import urlsplit
 WORKER = Path(__file__).resolve().parent / "linkoding" / "worker.cjs"
 SLOTS = threading.BoundedSemaphore(2)
 CAP = 1_000_000
-SOURCE_CAP = 4_000_000
 LIMIT = 15
 CPU_LIMIT = 60
-MEMORY_LIMIT = 1024 << 20
+MEMORY_STOPS = (1024, 1536, 2048, 3072, 4096)
+DEFAULT_MEMORY_MB = MEMORY_STOPS[0]
 MEMORY_SIGNS = ("out of memory", "MemoryExhaustion", "Check failed: (result.ptr) != nullptr", "Allocation failed",
-                "Array buffer allocation failed", "Cannot allocate memory")
+                "Array buffer allocation failed", "Cannot allocate memory", "bad_alloc")
 OVERSIZE = "!oversize"
 PR_SET_PDEATHSIG = 1
 LIBC = ctypes.CDLL(None, use_errno=True)
@@ -123,14 +123,23 @@ def trusted_runtime(trusted):
     raise ValueError("Install Bun or Node.js to use Linkoder")
 
 
-def confine(parent):
+def memory_boundary(req):
+    value = req.get("memoryMB", DEFAULT_MEMORY_MB)
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if isinstance(value, bool) or not isinstance(value, int) or value not in MEMORY_STOPS:
+        value = DEFAULT_MEMORY_MB
+    return value << 20
+
+
+def confine(parent, memory):
     prctl = LIBC.prctl
     option, kill, zero = ctypes.c_int(PR_SET_PDEATHSIG), ctypes.c_ulong(signal.SIGKILL), ctypes.c_ulong(0)
     limit = (CPU_LIMIT, CPU_LIMIT)
-    memory = (MEMORY_LIMIT, MEMORY_LIMIT)
+    data = (memory, memory)
     def setup():
         resource.setrlimit(resource.RLIMIT_CPU, limit)
-        resource.setrlimit(resource.RLIMIT_DATA, memory)
+        resource.setrlimit(resource.RLIMIT_DATA, data)
         if prctl(option, kill, zero, zero, zero) != 0 or os.getppid() != parent:
             os._exit(127)
     return setup
@@ -150,14 +159,13 @@ def encode(req, env, runtime, fd, event):
         raise ValueError("Select a Linkoder mode and version")
     link = base(req.get("linkBase"))
     make = base(req.get("makeBase"))
-    if os.fstat(fd).st_size > SOURCE_CAP:
-        raise ValueError("Linkoder only links files up to 4 MB")
+    memory = memory_boundary(req)
     def attempt(flags):
         check_cancelled(event)
         job = dict(flags, path="/proc/self/fd/%d" % fd, name=os.path.basename(req["path"]), makeBase=make)
         with subprocess.Popen([runtime, str(WORKER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, cwd=WORKER.parent, env=env, pass_fds=(fd,),
-                              start_new_session=True, preexec_fn=confine(os.getpid())) as proc:
+                              start_new_session=True, preexec_fn=confine(os.getpid(), memory)) as proc:
             deadline = time.monotonic() + LIMIT
             data = json.dumps(job).encode("ascii")
             try:
@@ -177,7 +185,7 @@ def encode(req, env, runtime, fd, event):
             if proc.returncode:
                 text = err.decode("utf-8", "replace")
                 if any(sign in text for sign in MEMORY_SIGNS):
-                    raise RuntimeError("This file needs more than the %d MB of memory Linkoder may use" % (MEMORY_LIMIT >> 20))
+                    raise RuntimeError("This file needs more than the %d MB of memory Linkoder may use" % (memory >> 20))
                 raise RuntimeError(text.strip()[:1000] or "Encoder failed")
             return output.decode("utf-8").rstrip("\n")
     deadline = time.monotonic() + LIMIT

@@ -356,10 +356,10 @@ Qt, so this is the only path clipboard text takes into the shell.
 ### linkoder
 
 ```json
-{"id":1,"op":"linkoder","path":"/home/me/notes.md","mode":"rich","variant":"v3","fragment":false}
+{"id":1,"op":"linkoder","path":"/home/me/notes.md","mode":"rich","variant":"v3","fragment":false,"memoryMB":1024}
 ```
 
-Encode one regular file with `rich`, `safe` or `make`. `variant` accepts `v1` through `v4`. Optional `linkBase` and `makeBase` override the viewers. On success, `done` contains `url` to open, `copied: "fragment"` for a Shift action, or `copied: "url"` when the full URL exceeds 120,000 bytes. Clipboard writes use stdin. A fragment over 1,000,000 bytes after the encoder's fallback is an error. Supports `cancel`; failures return `ELNKR`, `EINVAL` or `ECANCELED`.
+Encode one regular file with `rich`, `safe` or `make`. `variant` accepts `v1` through `v4`. Optional `linkBase` and `makeBase` override the viewers. Optional `memoryMB` is the worker's memory budget in megabytes and must be one of the budget slider's stops: 1024, 1536, 2048, 3072 or 4096. Anything else, a missing field or a value between two stops included, is the 1024 MB default, since a runtime started under a boundary between two stops can crash before it reads a byte. On success, `done` contains `url` to open, `copied: "fragment"` for a Shift action, or `copied: "url"` when the full URL exceeds 120,000 bytes. Clipboard writes use stdin. A fragment over 1,000,000 bytes after the encoder's fallback is an error. Supports `cancel`; failures return `ELNKR`, `EINVAL` or `ECANCELED`.
 
 ### readtext, writetext
 
