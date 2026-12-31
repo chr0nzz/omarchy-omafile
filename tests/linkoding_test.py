@@ -275,7 +275,7 @@ class Linkoding(unittest.TestCase):
             source = root / "notes.md"
             source.write_text("# Notes")
             with source.open("rb") as opened:
-                code, url, note = link.encode(dict(self.request(root), mode="make"), {"PATH": "/usr/bin:/bin"},
+                code, url, note = link.encode(dict(self.request(root), mode="make"), {"PATH": "/usr/bin:/bin", "HOME": str(Path.home())},
                                               runtime, opened.fileno(), threading.Event())
             self.assertTrue(code.startswith("#share:"))
 
@@ -306,8 +306,8 @@ class Linkoding(unittest.TestCase):
             source.write_text("# Notes")
             for runtime in runtimes:
                 with self.subTest(runtime=runtime), source.open("rb") as opened:
-                    code, _, note = link.encode(self.request(directory), {"PATH": os.defpath}, runtime, opened.fileno(),
-                                                threading.Event())
+                    code, _, note = link.encode(self.request(directory), {"PATH": os.defpath, "HOME": str(Path.home())}, runtime,
+                                                opened.fileno(), threading.Event())
                     self.assertTrue(code.startswith("#"))
                     self.assertEqual(note, "")
 
