@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import resource
 import shutil
 import signal
 import subprocess
@@ -188,23 +189,51 @@ class Linkoding(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "^This file needs more than the 1024 MB of memory Linkoder may use$"):
                     link.encode(self.request(directory), {"PATH": os.defpath}, runtime, opened.fileno(), threading.Event())
 
-    def test_files_over_the_cap_never_reach_the_worker(self):
+    def test_a_large_file_still_reaches_the_worker(self):
         with tempfile.TemporaryDirectory() as directory:
             ran = Path(directory) / "ran"
             runtime = self.fake_runtime(directory, 'touch "%s"\nprintf "#abc"\n' % ran)
-            source = Path(directory) / "notes.md"
+            source = Path(directory) / "notes.json"
             source.write_bytes(b"")
-            os.truncate(source, link.SOURCE_CAP + 1)
+            os.truncate(source, 20 << 20)
             with source.open("rb") as opened:
-                with self.assertRaisesRegex(ValueError, "4 MB"):
-                    link.encode(self.request(directory), {"PATH": os.defpath}, runtime, opened.fileno(), threading.Event())
-            self.assertFalse(ran.exists())
-            os.truncate(source, link.SOURCE_CAP)
-            with source.open("rb") as opened:
-                code, url, note = link.encode(self.request(directory), {"PATH": os.defpath}, runtime, opened.fileno(),
-                                              threading.Event())
+                code, url, note = link.encode(self.request(directory, "notes.json"), {"PATH": os.defpath}, runtime,
+                                              opened.fileno(), threading.Event())
             self.assertEqual((code, url, note), ("#abc", "https://example.com/ln/#abc", ""))
-            self.assertTrue(ran.exists())
+            self.assertTrue(ran.exists(), "the link budget and the timer decide, not the file size")
+
+    def test_the_message_names_the_budget_that_was_asked_for(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = self.fake_runtime(directory, 'echo "FATAL ERROR: JavaScript heap out of memory" >&2\nexit 134\n')
+            source = Path(directory) / "notes.md"
+            source.write_text("# Notes")
+            for value, named in [(2048, "2048 MB"), (6144.0, "6144 MB"), (512, "1024 MB"), (1032, "1024 MB"),
+                                  ("wide open", "1024 MB")]:
+                with source.open("rb") as opened:
+                    with self.assertRaisesRegex(RuntimeError,
+                                                "^This file needs more than the %s of memory Linkoder may use$" % named):
+                        link.encode(dict(self.request(directory), memoryMB=value), {"PATH": os.defpath}, runtime,
+                                    opened.fileno(), threading.Event())
+
+    def test_the_settings_ladder_offers_exactly_the_helper_stops(self):
+        with (link.WORKER.parents[2] / "components" / "LinkoderSettings.qml").open() as panel:
+            line = next(row for row in panel if "property var stops:" in row)
+        listed = [int(value) for value in line[line.index("[") + 1:line.index("]")].split(",")]
+        self.assertEqual(listed, list(link.MEMORY_STOPS), "every stop the slider offers is a budget the helper takes")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux process control required")
+    def test_a_value_between_stops_gets_the_default_budget(self):
+        with tempfile.TemporaryDirectory() as directory:
+            limits = Path(directory) / "limits"
+            runtime = self.fake_runtime(directory, 'cat /proc/self/limits > "%s"\nprintf "#abc"\n' % limits)
+            source = Path(directory) / "notes.md"
+            source.write_text("# Notes")
+            with source.open("rb") as opened:
+                code, _, _ = link.encode(dict(self.request(directory), memoryMB=1032), {"PATH": os.defpath}, runtime,
+                                         opened.fileno(), threading.Event())
+            self.assertEqual(code, "#abc")
+            data = next(line for line in limits.read_text().splitlines() if line.startswith("Max data size"))
+            self.assertEqual(data.split()[3:5], [str(1024 << 20)] * 2, "1032 MB is no stop, so the default bounds the worker")
 
     def test_runtime_prefers_trusted_programs(self):
         self.assertEqual(link.trusted_runtime(lambda name: "/usr/bin/" + name), "/usr/bin/bun")
