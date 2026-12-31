@@ -182,12 +182,15 @@ class Linkoding(unittest.TestCase):
 
     def test_a_worker_that_runs_out_of_its_memory_budget_says_so(self):
         with tempfile.TemporaryDirectory() as directory:
-            runtime = self.fake_runtime(directory, 'echo "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory" >&2\nexit 134\n')
             source = Path(directory) / "notes.md"
             source.write_text("# Notes")
-            with source.open("rb") as opened:
-                with self.assertRaisesRegex(RuntimeError, "^This file needs more than the 1024 MB of memory Linkoder may use$"):
-                    link.encode(self.request(directory), {"PATH": os.defpath}, runtime, opened.fileno(), threading.Event())
+            for crash in ("FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory",
+                          "terminate called after throwing an instance of 'std::bad_alloc'",
+                          "terminate called after throwing an instance of 'St9bad_alloc'"):
+                runtime = self.fake_runtime(directory, 'echo "%s" >&2\nexit 134\n' % crash)
+                with self.subTest(crash=crash), source.open("rb") as opened:
+                    with self.assertRaisesRegex(RuntimeError, "^This file needs more than the 1024 MB of memory Linkoder may use$"):
+                        link.encode(self.request(directory), {"PATH": os.defpath}, runtime, opened.fileno(), threading.Event())
 
     def test_a_large_file_still_reaches_the_worker(self):
         with tempfile.TemporaryDirectory() as directory:
