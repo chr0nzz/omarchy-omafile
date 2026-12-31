@@ -167,7 +167,7 @@
       {
         "key": "lnkrMemoryMB",
         "type": "number",
-        "label": "Linkoder memory budget in MB: one of 1024, 1536, 2048, 3072, 4096, 6144, 8192, 16384, 32768",
+        "label": "Linkoder memory budget in MB: one of 1024, 1536, 2048, 3072, 4096",
         "defaultValue": 1024
       },
       {

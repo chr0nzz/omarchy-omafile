@@ -207,7 +207,7 @@ class Linkoding(unittest.TestCase):
             runtime = self.fake_runtime(directory, 'echo "FATAL ERROR: JavaScript heap out of memory" >&2\nexit 134\n')
             source = Path(directory) / "notes.md"
             source.write_text("# Notes")
-            for value, named in [(2048, "2048 MB"), (6144.0, "6144 MB"), (512, "1024 MB"), (1032, "1024 MB"),
+            for value, named in [(2048, "2048 MB"), (4096.0, "4096 MB"), (512, "1024 MB"), (1032, "1024 MB"), (8192, "1024 MB"),
                                   ("wide open", "1024 MB")]:
                 with source.open("rb") as opened:
                     with self.assertRaisesRegex(RuntimeError,

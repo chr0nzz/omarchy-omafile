@@ -79,7 +79,7 @@ Column {
     width: panel.width
     spacing: Style.space(4)
     visible: toggle.checked
-    readonly property var stops: [1024, 1536, 2048, 3072, 4096, 6144, 8192, 16384, 32768]
+    readonly property var stops: [1024, 1536, 2048, 3072, 4096]
     readonly property int defaultStop: 0
     property int mb: panel.browser.numberSetting("lnkrMemoryMB", 1024)
 
@@ -116,7 +116,7 @@ Column {
         + (memory.shown === memory.defaultStop ? ", the default" : "") + ". "
         + "The encoder stops with a message when a file needs more than this, and nothing else stops a large file "
         + "before it is encoded, so a bigger one wants a bigger stop. 1024 MB is the lowest and the default, since "
-        + "Node.js 24 and later reserve around 512 MB before they read a byte, and 32768 MB is the highest. Only "
+        + "Node.js 24 and later reserve around 512 MB before they read a byte, and 4096 MB is the highest. Only "
         + "these stops are offered, because "
         + "a runtime started under a boundary between two of them, 1032 MB for instance, can crash at startup."
     }

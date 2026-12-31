@@ -172,7 +172,7 @@ Encoding needs Bun or Node.js; the encoder targets Node.js 18. Omafile runs the 
 | 1 | `bun`, then `node`, in `/usr/bin`, `/bin` or `/usr/local/bin`: root owned, not a link, not writable by group or others |
 | 2 | The first `bun` or `node` on your `PATH`, run as that path so version manager shims such as mise work. Every folder on the way and every link target must belong to you or root and not be writable by group or others |
 
-The encoder runs in its own session with your permissions. It stops when Omafile's helper stops or the job is cancelled, after 15 seconds, or after 60 seconds of CPU time. Its memory comes from a slider in **Settings > Linkoder** with stops at 1024, 1536, 2048, 3072, 4096, 6144, 8192, 16384 and 32768 MB, 1024 MB by default, including the 512 MB or so that Node.js 24 and later reserve at start. A runtime started under a boundary between two stops, 1032 MB for instance, can crash before it reads a byte, so only the slider's own stops reach the encoder. An archive that expands past the chosen stop, whatever sizes it lists, fails with a message instead of filling your memory.
+The encoder runs in its own session with your permissions. It stops when Omafile's helper stops or the job is cancelled, after 15 seconds, or after 60 seconds of CPU time. Its memory comes from a slider in **Settings > Linkoder** with stops at 1024, 1536, 2048, 3072 and 4096 MB, 1024 MB by default, including the 512 MB or so that Node.js 24 and later reserve at start. A runtime started under a boundary between two stops, 1032 MB for instance, can crash before it reads a byte, so only the slider's own stops reach the encoder. An archive that expands past the chosen stop, whatever sizes it lists, fails with a message instead of filling your memory.
 
 **What ships**
 
@@ -554,7 +554,7 @@ Configure these keys through the Omarchy bar widget settings:
 | `lnkrEnabled` / `lnkrVariant` | Show Linkoder for individual files (off by default); choose codec v1 through v4 (default v3) |
 | `lnkrLinkBase` / `lnkrMakeBase` | Link and Make viewer bases. Empty until you set one, so nothing links out on its own. `https://`, or `http://` only for `localhost`, `127.0.0.0/8` and `::1`. A trailing slash is optional |
 | `lnkrLauncher` / `lnkrLauncherCommand` | Empty uses the system default; select an installed desktop app or a custom command in Settings > Linkoder |
-| `lnkrMemoryMB` | How much memory one encode may use, in MB: one of 1024, 1536, 2048, 3072, 4096, 6144, 8192, 16384 or 32768, default 1024 |
+| `lnkrMemoryMB` | How much memory one encode may use, in MB: one of 1024, 1536, 2048, 3072 or 4096, default 1024 |
 | `agent` | Command Open ... here runs in a terminal. Empty for your Omarchy default agent, then Claude Code |
 | `showTransferBadge` | Show a progress ring on the bar icon while a transfer runs |
 | `showDrives` | Show the Drives section in the sidebar |

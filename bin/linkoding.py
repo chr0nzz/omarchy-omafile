@@ -16,7 +16,7 @@ SLOTS = threading.BoundedSemaphore(2)
 CAP = 1_000_000
 LIMIT = 15
 CPU_LIMIT = 60
-MEMORY_STOPS = (1024, 1536, 2048, 3072, 4096, 6144, 8192, 16384, 32768)
+MEMORY_STOPS = (1024, 1536, 2048, 3072, 4096)
 DEFAULT_MEMORY_MB = MEMORY_STOPS[0]
 MEMORY_SIGNS = ("out of memory", "MemoryExhaustion", "Check failed: (result.ptr) != nullptr", "Allocation failed",
                 "Array buffer allocation failed", "Cannot allocate memory")
