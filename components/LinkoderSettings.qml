@@ -122,16 +122,18 @@ Column {
     }
     PanelSlider {
       id: slider
+      objectName: "memorySlider"
       width: parent.width
       minimum: 0
       maximum: memory.stops.length - 1
       step: 1
       integer: true
       tickCount: memory.stops.length
-      value: memory.shown
+      value: memory.stopFor(memory.mb)
       onReleased: function (v) { memory.apply(v) }
     }
     Button {
+      objectName: "memoryReset"
       bordered: true
       text: "Reset to 1024 MB"
       onClicked: memory.apply(memory.defaultStop)
