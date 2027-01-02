@@ -1,6 +1,6 @@
 {
   "name": "omarchy-omafile",
-  "version": "1.6.6",
+  "version": "1.6.7",
   "private": true,
   "license": "MIT",
   "description": "A lightweight, fast file manager plugin for Omarchy running in the shell.",
