@@ -198,12 +198,75 @@ class Linkoding(unittest.TestCase):
             runtime = self.fake_runtime(directory, 'touch "%s"\nprintf "#abc"\n' % ran)
             source = Path(directory) / "notes.json"
             source.write_bytes(b"")
-            os.truncate(source, 20 << 20)
+            os.truncate(source, link.SOURCE_CAP)
             with source.open("rb") as opened:
                 code, url, note = link.encode(self.request(directory, "notes.json"), {"PATH": os.defpath}, runtime,
                                               opened.fileno(), threading.Event())
             self.assertEqual((code, url, note), ("#abc", "https://example.com/ln/#abc", ""))
-            self.assertTrue(ran.exists(), "the link budget and the timer decide, not the file size")
+            self.assertTrue(ran.exists(), "a file at the size cap is still encoded")
+
+    def test_a_file_over_the_size_cap_is_refused_before_a_worker_starts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ran = Path(directory) / "ran"
+            runtime = self.fake_runtime(directory, 'touch "%s"\nprintf "#abc"\n' % ran)
+            source = Path(directory) / "notes.json"
+            source.write_bytes(b"")
+            os.truncate(source, link.SOURCE_CAP + 1)
+            for value in link.MEMORY_STOPS:
+                with self.subTest(memoryMB=value), source.open("rb") as opened:
+                    with self.assertRaisesRegex(ValueError, "^Linkoder only links files up to 16 MB$"):
+                        link.encode(dict(self.request(directory, "notes.json"), memoryMB=value), {"PATH": os.defpath},
+                                    runtime, opened.fileno(), threading.Event())
+            self.assertFalse(ran.exists(), "no worker reads a file over the cap")
+
+    def test_workers_share_one_memory_budget(self):
+        for value, together in [(1024, 2), (1536, 2), (2048, 2), (3072, 1), (4096, 1)]:
+            with self.subTest(memoryMB=value):
+                pool = link.Pool(2, link.SHARED_MEMORY)
+                self.assertEqual([pool.acquire(value << 20, 0) for _ in range(3)],
+                                 [True] * together + [False] * (3 - together))
+                pool.release(value << 20)
+                self.assertTrue(pool.acquire(value << 20, 0), "a finished worker hands its memory back")
+        self.assertEqual(link.SHARED_MEMORY, 4096 << 20)
+
+    def test_a_link_waits_for_memory_then_says_linkoder_is_busy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ran = Path(directory) / "ran"
+            runtime = self.fake_runtime(directory, 'touch "%s"\nprintf "#abc"\n' % ran)
+            source = Path(directory) / "notes.md"
+            source.write_text("# Notes")
+            def encode(event):
+                with source.open("rb") as opened:
+                    return link.encode(dict(self.request(directory), memoryMB=2048), {"PATH": os.defpath}, runtime,
+                                       opened.fileno(), event)
+            held = 3072 << 20
+            pool = link.Pool(2, link.SHARED_MEMORY)
+            self.assertTrue(pool.acquire(held, 0))
+            with patch.object(link, "POOL", pool):
+                with patch.object(link, "LIMIT", 0.1), self.assertRaisesRegex(ValueError, "^Linkoder is busy with other files"):
+                    encode(threading.Event())
+                cancelled = threading.Event()
+                cancelled.set()
+                with self.assertRaises(InterruptedError):
+                    encode(cancelled)
+                self.assertFalse(ran.exists(), "no worker starts without its memory")
+                timer = threading.Timer(0.3, pool.release, [held])
+                timer.start()
+                self.assertEqual(encode(threading.Event())[0], "#abc")
+                timer.join()
+            self.assertEqual((pool.workers, pool.memory), (2, link.SHARED_MEMORY))
+
+    def test_a_failed_link_hands_its_memory_back(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = self.fake_runtime(directory, "exit 1\n")
+            source = Path(directory) / "notes.md"
+            source.write_text("# Notes")
+            pool = link.Pool(2, link.SHARED_MEMORY)
+            with patch.object(link, "POOL", pool), source.open("rb") as opened:
+                with self.assertRaises(RuntimeError):
+                    link.encode(dict(self.request(directory), memoryMB=4096), {"PATH": os.defpath}, runtime,
+                                opened.fileno(), threading.Event())
+            self.assertEqual((pool.workers, pool.memory), (2, link.SHARED_MEMORY))
 
     def test_the_message_names_the_budget_that_was_asked_for(self):
         with tempfile.TemporaryDirectory() as directory:

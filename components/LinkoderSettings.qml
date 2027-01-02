@@ -114,8 +114,9 @@ Column {
       font.pixelSize: Style.font.caption
       text: "Currently " + memory.stops[memory.shown] + " MB"
         + (memory.shown === memory.defaultStop ? ", the default" : "") + ". "
-        + "The encoder stops with a message when a file needs more than this, and nothing else stops a large file "
-        + "before it is encoded, so a bigger one wants a bigger stop. 1024 MB is the lowest and the default, since "
+        + "The encoder stops with a message when a file needs more than this, so a bigger one wants a bigger stop. "
+        + "Files over 16 MB are refused. Links made at the same time share 4096 MB, so at 3072 and 4096 MB they "
+        + "are made one at a time. 1024 MB is the lowest and the default, since "
         + "Node.js 24 and later reserve around 512 MB before they read a byte, and 4096 MB is the highest. Only "
         + "these stops are offered, because "
         + "a runtime started under a boundary between two of them, 1032 MB for instance, can crash at startup."

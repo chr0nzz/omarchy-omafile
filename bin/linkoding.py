@@ -12,17 +12,42 @@ import time
 from urllib.parse import urlsplit
 
 WORKER = Path(__file__).resolve().parent / "linkoding" / "worker.cjs"
-SLOTS = threading.BoundedSemaphore(2)
 CAP = 1_000_000
+SOURCE_CAP = 16_000_000
 LIMIT = 15
 CPU_LIMIT = 60
 MEMORY_STOPS = (1024, 1536, 2048, 3072, 4096)
 DEFAULT_MEMORY_MB = MEMORY_STOPS[0]
+SHARED_MEMORY = MEMORY_STOPS[-1] << 20
 MEMORY_SIGNS = ("out of memory", "MemoryExhaustion", "Check failed: (result.ptr) != nullptr", "Allocation failed",
                 "Array buffer allocation failed", "Cannot allocate memory", "bad_alloc")
 OVERSIZE = "!oversize"
 PR_SET_PDEATHSIG = 1
 LIBC = ctypes.CDLL(None, use_errno=True)
+
+
+class Pool:
+    def __init__(self, workers, memory):
+        self.changed = threading.Condition()
+        self.workers = workers
+        self.memory = memory
+
+    def acquire(self, memory, timeout):
+        with self.changed:
+            if not self.changed.wait_for(lambda: self.workers > 0 and self.memory >= memory, timeout):
+                return False
+            self.workers -= 1
+            self.memory -= memory
+            return True
+
+    def release(self, memory):
+        with self.changed:
+            self.workers += 1
+            self.memory += memory
+            self.changed.notify_all()
+
+
+POOL = Pool(2, SHARED_MEMORY)
 
 
 def loopback(host):
@@ -159,6 +184,8 @@ def encode(req, env, runtime, fd, event):
         raise ValueError("Select a Linkoder mode and version")
     link = base(req.get("linkBase"))
     make = base(req.get("makeBase"))
+    if os.fstat(fd).st_size > SOURCE_CAP:
+        raise ValueError("Linkoder only links files up to %d MB" % (SOURCE_CAP // 1_000_000))
     memory = memory_boundary(req)
     def attempt(flags):
         check_cancelled(event)
@@ -189,14 +216,14 @@ def encode(req, env, runtime, fd, event):
                 raise RuntimeError(text.strip()[:1000] or "Encoder failed")
             return output.decode("utf-8").rstrip("\n")
     deadline = time.monotonic() + LIMIT
-    while not SLOTS.acquire(timeout=0.25):
+    while not POOL.acquire(memory, 0.25):
         check_cancelled(event)
         if time.monotonic() >= deadline:
-            raise ValueError("Both Linkoder workers are busy; try again")
+            raise ValueError("Linkoder is busy with other files; try again")
     try:
         code, note = dispatch(mode, int(variant[1]), attempt)
     finally:
-        SLOTS.release()
+        POOL.release(memory)
     return code, (make if code.startswith("#share:") else link) + code, note
 
 
